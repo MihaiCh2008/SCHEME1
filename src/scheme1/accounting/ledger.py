@@ -188,3 +188,18 @@ def round_trips(fills: Iterable[Fill], orders: dict[str, Order]) -> list[RoundTr
                 trip.closed_at = f.filled_at
                 del current[f.symbol]
     return trips
+
+
+def gross_pnl(fills: Iterable[Fill]) -> Decimal:
+    """Profit of the closed trades at the prices before slippage and without fees: what the trades
+    would have made with no trading costs. Open positions are left out."""
+    total = ZERO
+    held: dict[str, Decimal] = {}
+    trip: dict[str, Decimal] = {}
+    for f in fills:
+        value = f.quantity * f.reference_price
+        trip[f.symbol] = trip.get(f.symbol, ZERO) + (value if f.side is Side.SELL else -value)
+        held[f.symbol] = held.get(f.symbol, ZERO) + (f.quantity if f.side is Side.BUY else -f.quantity)
+        if held[f.symbol] == 0:
+            total += trip.pop(f.symbol)
+    return total

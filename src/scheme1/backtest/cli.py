@@ -46,6 +46,8 @@ def metrics_line(label: str, m: Metrics) -> str:
     ci = f"[{m.ci95_pct[0]:+.2f}%, {m.ci95_pct[1]:+.2f}%]" if m.ci95_pct else "-"
     pf = f"{m.profit_factor:.2f}" if m.profit_factor is not None else "-"
     flag = "  (too few trades to judge)" if m.insufficient_sample else ""
+    if m.return_before_costs_pct is not None:
+        flag = f"  before costs {_pct(m.return_before_costs_pct)}" + flag
     return (f"{label:32s} trades {m.closed_trades:4d}  won {_pct(m.win_rate_pct, False):>6s}  return {_pct(m.return_pct):>8s}"
             f"  max drawdown {_pct(m.max_drawdown_pct, False):>6s}  profit factor {pf:>5s}"
             f"  avg trade {_pct(m.avg_trade_pct):>7s} 95% {ci}{flag}")

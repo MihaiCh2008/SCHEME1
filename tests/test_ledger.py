@@ -104,3 +104,13 @@ def test_capital_moves_keep_the_books_balanced_and_replay_exactly():
         led.move_capital(D(-10_000))               # more than the free cash
     again = Ledger.rebuild(D(500), [fill(Side.BUY, 100, 1), D(-50), fill(Side.SELL, 100, "1.2", i=1)])
     assert again.cash == led.cash and again.realized_total == led.realized_total
+
+
+def test_gross_pnl_leaves_out_costs_and_open_positions():
+    from scheme1.accounting import gross_pnl
+    buy = Fill(order_id="b", symbol=SYM, side=Side.BUY, quantity=D(100), price=D("1.0025"), reference_price=D(1),
+               fee=D("0.25"), candle_open_time=T, filled_at=T, liquidity="taker")
+    sell = Fill(order_id="s", symbol=SYM, side=Side.SELL, quantity=D(100), price=D("1.0974"), reference_price=D("1.1"),
+                fee=D("0.27"), candle_open_time=T, filled_at=T, liquidity="taker")
+    still_open = fill(Side.BUY, 5, 2, symbol="other")
+    assert gross_pnl([buy, sell, still_open]) == D(10)       # (1.1 - 1) x 100, no fees, no slippage

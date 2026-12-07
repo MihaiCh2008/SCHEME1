@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 
-from scheme1.accounting import RoundTrip, round_trips
+from scheme1.accounting import RoundTrip, gross_pnl, round_trips
 from scheme1.backtest.history import History
 from scheme1.contracts import DataStatus, SafetyCheck, SafetyReport, SafetyStatus, Signal, ValidationReport
 from scheme1.desk.desk import CandleInputs, DeskConfig, PaperDesk
@@ -52,6 +52,7 @@ class BacktestRun:
     orders: Counter = field(default_factory=Counter)  # final order status counts
     risk_rejections: Counter = field(default_factory=Counter)  # failed check names
     fees: Decimal = Decimal(0)
+    gross_pnl: Decimal = Decimal(0)  # closed trades with no fees and no slippage
     first_last: dict[str, tuple[Decimal, Decimal]] = field(default_factory=dict)  # first open, last close per pool
 
 
@@ -94,6 +95,7 @@ def run_backtest(histories: list[History], config: DeskConfig, safety: dict[str,
     orders = desk.store.orders()
     fills = [f for f in desk.store.fills() if orders[f.order_id].sleeve == "bot"]
     run.trades = round_trips(fills, orders)
+    run.gross_pnl = gross_pnl(fills)
     run.orders = Counter(o.status.value for o in orders.values() if o.sleeve == "bot")
     run.fees = bot.fees_paid
     run.end_equity = run.equity[-1][1] if run.equity else bot.initial_cash

@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from decimal import Decimal
 
-from scheme1.accounting import round_trips
+from scheme1.accounting import gross_pnl, round_trips
 from scheme1.backtest.engine import BacktestRun
 from scheme1.backtest.history import History, fetch_history
 from scheme1.contracts import (
@@ -228,6 +228,7 @@ def replay(data: CopyData, config: DeskConfig, mode: str) -> CopyRun:
     orders = desk.store.orders()
     fills = [f for f in desk.store.fills() if orders[f.order_id].sleeve == "copy"]
     run.trades = round_trips(fills, orders)
+    run.gross_pnl = gross_pnl(fills)
     run.symbols = sorted({t.symbol for t in run.trades})
     run.fees = copy_ledger.fees_paid
     run.end_equity = run.equity[-1][1] if run.equity else copy_ledger.initial_cash

@@ -29,6 +29,7 @@ class Metrics:
     wins: int
     win_rate_pct: float | None
     return_pct: float
+    return_before_costs_pct: float | None  # closed trades with no fees and no slippage (whole run only)
     max_drawdown_pct: float
     profit_factor: float | None  # gross profit / gross loss; None without losing trades
     avg_trade_pct: float | None
@@ -78,6 +79,8 @@ def summarize(run: BacktestRun, since: datetime | None = None, until: datetime |
         wins=len(wins),
         win_rate_pct=len(wins) / len(closed) * 100 if closed else None,
         return_pct=float((points[-1][1] / start_equity - 1) * 100),
+        return_before_costs_pct=(float(run.gross_pnl / run.start_equity * 100)
+                                 if since is None and until is None else None),
         max_drawdown_pct=_drawdown_pct([start_equity] + [e for _, e, _ in points]),
         profit_factor=float(gross_win / gross_loss) if gross_loss > 0 else None,
         avg_trade_pct=fmean(pcts) if pcts else None,
