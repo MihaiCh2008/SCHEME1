@@ -11,11 +11,14 @@ _Built and run 2026-12-07. Simulation only._
 - **Safety:** there is no history of liquidity, holders or mint settings, so today's safety report is used for the whole period (for the holder-rule comparison), or the token is assumed safe (for the other runs).
 - Runs in parallel (4 processes), about 1.6 ms per candle.
 
-**Copy trading (8b)** — `python -m scheme1.backtest.copy_cli --traders copy_traders.txt --days 5`
+**Copy trading (8b)** — `python -m scheme1.backtest.copy_cli --traders copy_traders.txt --days 7`
 - Downloads the followed wallets' successful transactions (Helius `getTransactionsForAddress`, 10 credits per 100) and parses them like live: only trades the trader signed.
 - For each token bought big enough to copy: the pool that traded it at the time (the pump.fun bonding curve until the coin moved to a DEX pool) and its 1-minute candles; today's mint settings; SOL/USDC candles for the trader's own price in USD.
 - Replays the trades and the candles through the real desk (`on_trader_trade`, `on_candle`) two ways: **1 minute late** (like the live loop) and **instant** (at the trader's own price).
+- When a token's price data ends and some of it is still held (a stop on a thin token can sell only 5% of each minute's trading, D19), the rest is sold at the last price.
+- Also shown: a research run whose sells are not limited by the minute's trading, and **the traders on their own**: what they made on the coins they bought and sold in the period, at their own prices.
 - Not known for the past, so not checked: the token's liquidity and holders at the time.
+- A long run is safe against a machine restart: `--save-trades FILE`, then `--load-trades FILE --cache FILE2` (downloads kept at most 24 hours, D11).
 
 **Why the bot loses (8c, research only)** — `python -m scheme1.backtest.study --pools backtest_pools.txt --days 60`
 - For every candle the bot could buy on: the combined score, exactly as the desk computes it, and what a buy at the next open made 30, 60 and 120 minutes later, before costs. If a higher score doesn't bring a higher return, no buy threshold can help.
@@ -60,3 +63,34 @@ What it means:
 **c doesn't make more money: it loses about twice as fast.** The one extra coin it lets in, USELESS, made 166 trades and lost 63 USD. When every trade loses on average, more coins only mean more losing trades. **Keep b.** If a later strategy makes money per trade, c is worth testing again: then more coins would mean more winning trades.
 
 **Price-jump limit on buys (D20): off, 2% or 5%.** No difference at all: the same 324 trades. On 5-minute candles of these pools, the next open was never 2% or more above the decision price. So buying on FOMO with no limit (the user's choice) cost nothing here. **Keep it off.**
+
+### 8b. Copying the four traders for 7 days
+
+Run on 2026-12-07: 30 Nov 19:53 → 7 Dec 19:53 UTC. The 4 wallets made 747 trades; 192 coins were bought big enough to copy (0.1 SOL or $10). Prices: 1-minute candles of each coin's pool and of SOL/USDC (GeckoTerminal, about 330 requests), mint settings from Helius (190 requests). The copy sleeve starts with 500 USD and puts 5% into each copy. Costs: 1% fee and 1% slippage on each side, so a round trip costs about 4%. Details: `backtest_results/copy_backtest_20261207_1953_7d.json` (git-ignored).
+
+**Two problems found and fixed first.** The first run copied only 4 trades, all on the first evening:
+- **Bug in the desk:** the daily loss limit compared each buy with the equity at the start of the last day on which a candle or a fill had come. A copy position in a coin nobody traded any more brought no candles, so for 6 days every buy was refused as "more than 5% lost today". Now every trader trade starts the new UTC day too (test `test_the_daily_loss_limit_starts_again_on_a_new_day_without_any_candle`). The live desk could hit this when only the copy sleeve trades.
+- **In the backtest:** a stop on a nearly dead coin can sell only 5% of each minute's trading (D19), a few cents a minute, and the coin's price data ended before it was done. Now the rest is sold at the last price when the data ends (8 positions in the main run).
+
+| Run | Trades | Won | Return in 7 days | Average trade (95% range) | Before costs | Max drawdown |
+| --- | --- | --- | --- | --- | --- | --- |
+| **1 minute late (like live)** | 100 | 25% | **−15.4%** | −2.9% (−11.1% to +5.3%) | +2.8% | 20.8% |
+| 1 minute late, sells not limited by trading (research) | 117 | 25% | −7.9% | −1.1% (−7.8% to +5.6%) | +14.6% | 17.4% |
+| Instant, at the trader's own price (not reachable) | 74 | 54% | +332% | +43% (+18% to +68%) | +383% | 28.3% |
+
+| Trader | Buys seen | Copied 1 minute late (closed) | Won | Our profit | The trader on their own: coins bought and sold in the 7 days |
+| --- | --- | --- | --- | --- | --- |
+| trader1 | 174 | 50 | 10 | +30 USD | 106 coins, 43 won, **−10.9%** (−3,826 USD on 35,007) |
+| trader2 | 27 | 4 | 2 | −3 USD | 4 coins, −0.1% |
+| trader3 | 119 | 39 | 12 | −83 USD | 64 coins, 18 won, **−15.0%** (−4,683 USD on 31,172) |
+| trader4 | 11 | 7 | 1 | −21 USD | 2 coins, +12.1% |
+
+What it means:
+- **Copying them one minute late lost money:** −15% of the copy sleeve in one week, and 3 of 4 copies lost. The risk limits did their job: the daily loss limit refused 65 buys and the 20% drawdown limit 25. Before costs the copies made about +3%; at about 4% a round trip, the costs turn that into a clear loss.
+- **The traders themselves lost money this week.** On the coins they bought and sold in these 7 days, trader1 lost 11% and trader3 15% of what they spent, at their own prices and with no delay. trader2 and trader4 closed too few coins to judge. Copying can't do better than the trader's own entries.
+- **"Instant" can't be reached.** It buys at the trader's exact price. trader1 often buys at the very first price of a new coin (1 SOL for about 34 million tokens: the start of a pump.fun curve). In 32 of the 74 instant copies the price was already 25% or more higher by the end of that same minute. Those 32 made all the instant profit (+2,048 USD); the other 42 lost 387 USD. A copy bot only sees a buy after it happened, so it pays the higher price. What a bot reacting within one second would get can't be measured with 1-minute candles.
+- trader1's copies made +30 USD on 50 trades: too few and too spread out to tell from luck. trader3's copies lost 83 USD on 39 trades.
+- First half vs second half (1 minute late): 55 trades and −4.7%, then 45 trades and −11.2%. No steady edge.
+- **The 5% volume limit hurts copies.** In a thin pump.fun minute a stop can sell almost nothing while the price keeps falling. Without the limit (research run) the loss is about half. Copy buys and the trader's sells already have no such limit (D23); stops still do. Changing that is a broker rule (D19), so it needs the user's OK.
+- Exits (1 minute late): 76 stops, 19 trader sells, 5 time limits. Buys not copied: 65 daily loss limit, 57 order limits (20 a day, 15 minutes per coin), 40 no price history, 25 drawdown limit, 23 failed mint checks, 17 already holding the coin, 8 other.
+- Liquidity at the time is unknown, so this test copied coins the live desk refuses (under $5k liquidity). Example: FJm6Fg…pump, whose only listed DEX pool held almost nothing. GeckoTerminal also doesn't list every pool: the trader's $610 buy of that coin isn't in its candles.
