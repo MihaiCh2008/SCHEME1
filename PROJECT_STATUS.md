@@ -1,6 +1,6 @@
 # Project Status
 
-_Last updated: 2026-11-17 (Stage 7b: two sleeves and copy trading)_
+_Last updated: 2026-12-07 (Stage 8: backtesting)_
 
 | # | Stage | Status |
 | --- | --- | --- |
@@ -13,7 +13,7 @@ _Last updated: 2026-11-17 (Stage 7b: two sleeves and copy trading)_
 | 6 | Decision and risk engines | **Done**: [docs/STAGE6_DECISION_RISK.md](docs/STAGE6_DECISION_RISK.md); code in `src/scheme1/decision/` and `src/scheme1/risk/`. Quick-trade strategy with take profit, stop loss and time limit (D15); trailing stop checked inside each candle (D16, D17). Safety review 2026-11-17: exits no longer blocked by bad data |
 | 7 | Paper execution and accounting | **Done**: [docs/STAGE7_PAPER.md](docs/STAGE7_PAPER.md); code in `src/scheme1/broker/`, `src/scheme1/accounting/`, `src/scheme1/desk/`. Paper broker, ledger, desk states, hash-chained audit log, 5% daily loss limit (D18, D19). Run it with `python -m scheme1.desk.cli run --pool <address>` |
 | 7b | Two sleeves and copy trading | **Done**: [docs/STAGE7B_COPY.md](docs/STAGE7B_COPY.md); code in `src/scheme1/copytrade/` and the desk. Money split 50/50 between the bot and copying the user's 4 traders (D22, D23). Run with `python -m scheme1.desk.cli run --traders copy_traders.txt --pool <address>` |
-| 8 | Backtesting | Not started |
+| 8 | Backtesting | **In progress**: [docs/STAGE8_BACKTEST.md](docs/STAGE8_BACKTEST.md); code in `src/scheme1/backtest/`. 8a done: on 60 days of 14 pools the bot lost about its trading costs (−0.94% a trade, 324 trades) and hit the 20% drawdown stop. Holder rule b beats c; the jump limit makes no difference. 8b (copy trading, 7 days) and 8c (why the bot loses) running |
 | 9 | End-to-end proof | Not started |
 | 10 | Performance and reliability | Not started |
 | 11 | Frontend | Not started (old JS prototype in `prototype/` uses synthetic data and is not part of this system) |
@@ -27,7 +27,7 @@ Command (from the repo root, inside `.venv`):
 python -m pytest
 ```
 
-Result on 2026-11-17, Python 3.13.16: **266 passed, 0 failed, 0 skipped** (23 contract, 44 data-pipeline, 12 feature, 15 safety, 26 on-chain, 14 agent, 35 decision and risk, 18 protective-exit, 8 ledger, 17 broker, 9 audit-store, 13 desk, 3 desk-command, 14 copy-reading, 15 copy-desk tests). No test uses the network.
+Result on 2026-12-07, Python 3.13.16: **287 passed, 0 failed, 0 skipped** (23 contract, 44 data-pipeline, 12 feature, 15 safety, 26 on-chain, 14 agent, 35 decision and risk, 18 protective-exit, 9 ledger, 17 broker, 9 audit-store, 13 desk, 3 desk-command, 14 copy-reading, 16 copy-desk, 9 backtest, 4 copy-backtest, 6 study tests). No test uses the network.
 
 Live check on 2026-10-12 from the cloud session: `python -m scheme1.data.cli --pool 5zpyutJu9ee6jFymDGoK7F6S5Kczqtc9FomP3ueKuyA9` ingested 299 closed 5m candles and 999 closed 1m candles of BONK/SOL, status ok, no gaps.
 
@@ -72,7 +72,7 @@ Live trading through a dedicated bot wallet is documented as an idea with entry 
 
 Option **b** (D21): known exchange wallets are left out of the holder check. Live result: **Fartcoin/SOL is now tradable** (top 10 wallets 27.3% after leaving out Gate.io and MEXC). BONK, WIF, POPCAT and MEW still fail on non-exchange wallets. In the first live desk pass on Fartcoin the agents were bullish (market +0.95), but the bot held because nobody had traded in that pool for 15 minutes (data stale): correct, no fresh price.
 
-**REMINDER for the user (asked 2026-11-17): in Stage 8, test option c (top-10 limit 40%) against option b and keep whichever makes more money.**
+**Tested in Stage 8 (2026-12-07): c does not make more money.** Over the same 31 days, b lost 11% and c lost 20%: c lets in one more coin (USELESS), and with a strategy that loses on every trade, more coins mean more losing trades. **b stays.** Test c again if a later strategy makes money per trade.
 
 ## Next stage
 
