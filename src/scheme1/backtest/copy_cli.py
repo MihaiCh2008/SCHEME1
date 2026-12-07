@@ -15,7 +15,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from scheme1.backtest.cli import _json, metrics_line
-from scheme1.backtest.copyreplay import collect, replay
+from scheme1.backtest.copyreplay import collect, collect_trades, replay
+from scheme1.contracts import TraderTrade
 from scheme1.backtest.metrics import halves, summarize
 from scheme1.copytrade import load_traders
 from scheme1.data.providers.geckoterminal import ATTRIBUTION, GeckoTerminalProvider, geckoterminal_client
@@ -30,6 +31,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--traders", required=True)
     parser.add_argument("--days", type=int, default=5)
     parser.add_argument("--out", default="backtest_results")
+    parser.add_argument("--save-trades", help="only download the traders' trades and save them to this file")
+    parser.add_argument("--load-trades", help="use trades saved with --save-trades (same --days window)")
     args = parser.parse_args(argv)
 
     traders = load_traders(args.traders)
@@ -40,8 +43,21 @@ def main(argv: list[str] | None = None) -> int:
     config = DeskConfig()
     print(f"Copy backtest (simulation only), {start:%Y-%m-%d %H:%M} → {end:%Y-%m-%d %H:%M} UTC, {len(traders)} traders. "
           f"Market data: Solana RPC, GeckoTerminal. {ATTRIBUTION}", flush=True)
+    log = lambda line: print(line, flush=True)  # noqa: E731
+    if args.save_trades:
+        trades, calls = collect_trades(SolanaRpc(), traders, start, end, log)
+        Path(args.save_trades).write_text(json.dumps({"start": start.isoformat(), "end": end.isoformat(),
+                                                      "trades": [t.model_dump(mode="json") for t in trades]}))
+        print(f"saved {len(trades)} trades ({calls} requests) to {args.save_trades}")
+        return 0
+    loaded = None
+    if args.load_trades:
+        saved = json.loads(Path(args.load_trades).read_text())
+        start, end = datetime.fromisoformat(saved["start"]), datetime.fromisoformat(saved["end"])
+        loaded = [TraderTrade.model_validate(t) for t in saved["trades"]]
+        print(f"loaded {len(loaded)} trades, {start:%Y-%m-%d %H:%M} → {end:%Y-%m-%d %H:%M} UTC", flush=True)
     data = collect(SolanaRpc(), GeckoTerminalPools(client), GeckoTerminalProvider(client), traders, start, end, config,
-                   log=lambda line: print(line, flush=True))
+                   log=log, trades=loaded)
 
     runs = {mode: replay(data, config, mode) for mode in ("late", "instant")}
     lines = ["", "Results (the copy sleeve: half of 1000 USD):"]

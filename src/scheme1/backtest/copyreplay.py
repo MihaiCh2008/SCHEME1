@@ -87,7 +87,19 @@ def _pick_pool(pools: list[tuple], bought_at: datetime) -> str | None:
 
 
 def collect(rpc: SolanaRpc, gecko: GeckoTerminalPools, provider: MarketDataProvider, traders: list[Trader],
-            start: datetime, end: datetime, config: DeskConfig, log=print) -> CopyData:
+            start: datetime, end: datetime, config: DeskConfig, log=print,
+            trades: list[TraderTrade] | None = None) -> CopyData:
+    """Download everything a copy backtest needs. ``trades`` skips the wallet download (already done)."""
+    if trades is None:
+        trades, calls = collect_trades(rpc, traders, start, end, log)
+    else:
+        calls = 0
+    return collect_market(rpc, gecko, provider, trades, start, end, config, log, calls)
+
+
+def collect_trades(rpc: SolanaRpc, traders: list[Trader], start: datetime, end: datetime,
+                   log=print) -> tuple[list[TraderTrade], int]:
+    """Every trade the followed wallets signed in the period, oldest first (Helius only)."""
     trades: list[TraderTrade] = []
     calls = 0
     for t in traders:
@@ -104,8 +116,14 @@ def collect(rpc: SolanaRpc, gecko: GeckoTerminalPools, provider: MarketDataProvi
                 break
         log(f"  {t.name}: {own} trades ({calls} requests so far)")
     trades.sort(key=lambda tr: (tr.block_time, tr.slot))
-    data = CopyData(start=start, end=end, trades=trades, rpc_calls=calls)
+    return trades, calls
 
+
+def collect_market(rpc: SolanaRpc, gecko: GeckoTerminalPools, provider: MarketDataProvider,
+                   trades: list[TraderTrade], start: datetime, end: datetime, config: DeskConfig, log=print,
+                   calls: int = 0) -> CopyData:
+    """Pools, 1-minute candles and mint settings of the tokens bought, and SOL's price."""
+    data = CopyData(start=start, end=end, trades=trades, rpc_calls=calls)
     copy = config.copy
     buys: dict[str, list[datetime]] = defaultdict(list)
     for tr in trades:
