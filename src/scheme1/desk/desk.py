@@ -177,6 +177,11 @@ class PaperDesk:
         """The bot sleeve's ledger."""
         return self.ledgers["bot"]
 
+    def sleeve_equity(self, sleeve: str, at: datetime) -> Decimal:
+        """A sleeve's equity, its positions valued at the latest prices (entry price when there is none)."""
+        snaps, _, _ = self._snapshots(at)
+        return snaps[sleeve].equity
+
     def copy_symbols(self) -> list[str]:
         """Pools the copy sleeve holds or has orders in: the live loop fetches their 1-minute candles."""
         held = set(self.ledgers["copy"].open_symbols())

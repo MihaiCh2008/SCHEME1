@@ -81,6 +81,25 @@ class GeckoTerminalPools:
             raise ProviderError(self.name, "bad_payload", f"{type(err).__name__}: {err}") from err
         return self._to_snapshot(symbol, network, attrs, mint_id, body)
 
+    def token_pools(self, mint: str, network: str = "solana") -> list[tuple[PoolSnapshot, str]]:
+        """Every listed pool where the token is the base token, with its DEX id (``pump-fun`` is a pump.fun
+        bonding curve), most traded (24 hours) first."""
+        body, payload = _get(self._client, self.name, f"{BASE_URL}/networks/{network}/tokens/{mint}/pools?page=1")
+        found: list[tuple[Decimal, PoolSnapshot, str]] = []
+        try:
+            for pool in payload["data"]:
+                attrs = pool["attributes"]
+                rel = pool.get("relationships", {})
+                base = (rel.get("base_token", {}).get("data") or {}).get("id", "")
+                if base == f"{network}_{mint}":
+                    volume = _decimal((attrs.get("volume_usd") or {}).get("h24")) or Decimal(0)
+                    dex = (rel.get("dex", {}).get("data") or {}).get("id", "")
+                    found.append((volume, self._to_snapshot(f"{network}:{attrs['address']}", network, attrs, base, body),
+                                  dex))
+        except (KeyError, TypeError, AttributeError) as err:
+            raise ProviderError(self.name, "bad_payload", f"{type(err).__name__}: {err}") from err
+        return [(snap, dex) for _, snap, dex in sorted(found, key=lambda x: x[0], reverse=True)]
+
     def main_pool(self, mint: str, network: str = "solana") -> PoolSnapshot:
         """The token's most traded pool (24-hour volume) in which it is the base token."""
         body, payload = _get(self._client, self.name, f"{BASE_URL}/networks/{network}/tokens/{mint}/pools?page=1")

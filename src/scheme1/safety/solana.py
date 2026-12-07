@@ -104,13 +104,30 @@ class SolanaRpc:
             raise ProviderError(self.name, "bad_payload", "getSignaturesForAddress: not a list")
         return result
 
+    def transactions_for(self, address: str, start: datetime, end: datetime,
+                         page: str | None = None) -> tuple[list[dict[str, Any]], str | None]:
+        """Helius ``getTransactionsForAddress``: up to 100 full, successful transactions that mention ``address``
+        with ``start <= blockTime < end``, oldest first, and the token for the next page (or None).
+        10 credits per call: far cheaper than one ``getTransaction`` each for busy wallets (backtests)."""
+        options: dict[str, Any] = {
+            "transactionDetails": "full", "sortOrder": "asc", "limit": 100, "encoding": "jsonParsed",
+            "maxSupportedTransactionVersion": 1,
+            "filters": {"blockTime": {"gte": int(start.timestamp()), "lt": int(end.timestamp())}, "status": "succeeded"}}
+        if page:
+            options["paginationToken"] = page
+        result = self._call("getTransactionsForAddress", [address, options])
+        try:
+            return list(result["data"]), result.get("paginationToken")
+        except (KeyError, TypeError) as err:
+            raise ProviderError(self.name, "bad_payload", f"getTransactionsForAddress: {err}") from err
+
     def transaction(self, signature: str) -> dict[str, Any] | None:
         """One transaction, jsonParsed. ``None`` if the node doesn't have it (yet)."""
         # Version 1 transactions exist since 2026; asking for less makes the node refuse them.
         return self._call("getTransaction", [signature, {"encoding": "jsonParsed", "maxSupportedTransactionVersion": 1,
                                                          "commitment": "confirmed"}])
 
-    def token_info(self, mint: str) -> TokenOnchainInfo:
+    def token_info(self, mint: str, with_holders: bool = True) -> TokenOnchainInfo:
         if len(b58decode(mint)) != 32:  # mints can be PDAs, so only the length is checked
             raise ValueError("not a 32-byte Solana address")
         try:
@@ -128,6 +145,8 @@ class SolanaRpc:
             addresses: list[str] = []
             amounts: dict[str, int] = {}
             try:
+                if not with_holders:
+                    raise ProviderError(self.name, "skipped", "holder lookup not asked for")
                 largest = self._call("getTokenLargestAccounts", [mint])["value"]
             except ProviderError as err:
                 if err.reason == "bad_payload":

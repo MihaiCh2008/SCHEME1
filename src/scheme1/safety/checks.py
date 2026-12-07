@@ -146,6 +146,14 @@ def _onchain_checks(snaps: list[PoolSnapshot], info: TokenOnchainInfo | None, no
     ]
 
 
+def static_token_checks(info: TokenOnchainInfo) -> tuple[SafetyCheck, ...]:
+    """The checks that don't change over a token's life (mint, freeze, extensions). Backtests can use
+    today's values for them; liquidity and holders have no history."""
+    return (_authority("mint_authority_revoked", info.mint_authority, "creator could mint unlimited new supply"),
+            _authority("freeze_authority_revoked", info.freeze_authority, "creator could freeze holders' tokens"),
+            _extensions(info))
+
+
 def _authority(name: str, authority: str | None, risk: str) -> SafetyCheck:
     if authority is None:
         return SafetyCheck(name=name, status=SafetyStatus.PASS, observed="revoked", limit="revoked")

@@ -23,6 +23,7 @@ Quick trades of minutes to a few hours, no sniping of new launches (D15). Entry 
 `src/scheme1/`: `data/` (GeckoTerminal candles, validation, SQLite store) · `features/` · `safety/` (pool and on-chain checks) · `agents/` (six deterministic agents) · `decision/` (manager, sizing) · `risk/` · `broker/` (paper broker, protective exits) · `accounting/` (ledger) · `desk/` (per-candle step, sleeves, states, audit log, `python -m scheme1.desk.cli`) · `copytrade/` (reading followed wallets, copy rules). Each stage has a doc in `docs/STAGE*.md`.
 
 ## Working with the user
+- **Work silently (user's rule, 2026-12-07):** when the user asks for something, do it without writing progress messages and without asking questions; decide sensibly yourself. At the end, give one short, simple summary of what was done.
 - Explain in simple, short English (the user is B2/C1). Use tables and examples.
 - Ask before choices that change the strategy or risk rules, and record each one as a new `DECISIONS.md` entry.
 - After each step: update `PROJECT_STATUS.md` (stage table, test count), commit, push, and say what's next.

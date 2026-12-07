@@ -1,0 +1,82 @@
+"""Backtest copying the followed traders (Stage 8b). Simulation only.
+
+    python -m scheme1.backtest.copy_cli --traders copy_traders.txt --days 5
+
+Downloads the traders' trades (Helius) and the prices of the tokens they bought (GeckoTerminal), keeps
+them in memory only (D11), replays them through the desk "1 minute late" (like live) and "instant" (at
+the trader's own price), prints a report and writes the details to ``--out``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from scheme1.backtest.cli import _json, metrics_line
+from scheme1.backtest.copyreplay import collect, replay
+from scheme1.backtest.metrics import halves, summarize
+from scheme1.copytrade import load_traders
+from scheme1.data.providers.geckoterminal import ATTRIBUTION, GeckoTerminalProvider, geckoterminal_client
+from scheme1.desk.desk import DeskConfig
+
+
+def main(argv: list[str] | None = None) -> int:
+    from scheme1.safety.pools import GeckoTerminalPools
+    from scheme1.safety.solana import SolanaRpc
+
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--traders", required=True)
+    parser.add_argument("--days", type=int, default=5)
+    parser.add_argument("--out", default="backtest_results")
+    args = parser.parse_args(argv)
+
+    traders = load_traders(args.traders)
+    now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    end = now - timedelta(minutes=5)
+    start = end - timedelta(days=args.days)
+    client = geckoterminal_client()
+    config = DeskConfig()
+    print(f"Copy backtest (simulation only), {start:%Y-%m-%d %H:%M} → {end:%Y-%m-%d %H:%M} UTC, {len(traders)} traders. "
+          f"Market data: Solana RPC, GeckoTerminal. {ATTRIBUTION}", flush=True)
+    data = collect(SolanaRpc(), GeckoTerminalPools(client), GeckoTerminalProvider(client), traders, start, end, config,
+                   log=lambda line: print(line, flush=True))
+
+    runs = {mode: replay(data, config, mode) for mode in ("late", "instant")}
+    lines = ["", "Results (the copy sleeve: half of 1000 USD):"]
+    for mode, cr in runs.items():
+        lines.append("  " + metrics_line(cr.run.label, summarize(cr.run)))
+    late = runs["late"]
+    first, second = halves(late.run)
+    lines += ["", "1 minute late, first half vs second half:",
+              "  " + metrics_line("first half", first), "  " + metrics_line("second half", second)]
+    for mode, cr in runs.items():
+        lines += ["", f"Per trader ({cr.run.label}):"]
+        for trader in sorted(cr.followed_buys):
+            row = cr.by_trader.get(trader, {"trades": 0, "wins": 0, "pnl": 0})
+            lines.append(f"  {trader:10s} buys seen {cr.followed_buys[trader]:4d}, copied and closed {row['trades']:3d}, "
+                         f"won {row['wins']:3d}, profit {row['pnl']:+.2f} USD")
+    m = summarize(late.run)
+    lines += ["", f"Why buys were not copied (1 minute late): {dict(late.skips.most_common())}",
+              f"Exits: {m.exits}; time in the market {m.time_in_market_pct:.1f}%; fees {m.fees:.2f} USD",
+              f"Requests: {data.rpc_calls} to Helius"]
+    lines += [f"  note: {n}" for n in data.notes[:15]] + ([f"  ... {len(data.notes) - 15} more notes"]
+                                                          if len(data.notes) > 15 else [])
+    print("\n".join(lines))
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    path = out / f"copy_backtest_{end:%Y%m%d_%H%M}_{args.days}d.json"
+    names = {}
+    path.write_text(json.dumps({
+        "start": start.isoformat(), "end": end.isoformat(), "traders": [t.name for t in traders],
+        "runs": _json({cr.run.label: cr.run for cr in runs.values()}, names),
+        "by_trader": {mode: {k: {kk: str(vv) for kk, vv in v.items()} for k, v in cr.by_trader.items()}
+                      for mode, cr in runs.items()},
+        "skips": {mode: dict(cr.skips) for mode, cr in runs.items()}, "notes": data.notes}, indent=1, default=str))
+    print(f"\ndetails: {path}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
