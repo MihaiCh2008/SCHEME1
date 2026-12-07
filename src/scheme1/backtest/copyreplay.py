@@ -126,9 +126,20 @@ def collect_market(rpc: SolanaRpc, gecko: GeckoTerminalPools, provider: MarketDa
     data = CopyData(start=start, end=end, trades=trades, rpc_calls=calls)
     copy = config.copy
     buys: dict[str, list[datetime]] = defaultdict(list)
+    sells: dict[tuple[str, str], list[datetime]] = defaultdict(list)  # (wallet, mint) -> sell times
+    last_needed: dict[str, datetime] = {}  # mint -> when a copied position is over at the latest
+    for tr in trades:
+        if tr.side is Side.SELL:
+            sells[(tr.wallet, tr.mint)].append(tr.block_time)
     for tr in trades:
         if tr.side is Side.BUY and tr.quote_amount >= copy.min_buy_for(tr.quote):
             buys[tr.mint].append(tr.block_time)
+            # our copy ends when this trader sells, or at the 24-hour limit: no need for prices after that
+            over = tr.block_time + copy.exits.max_hold + 5 * MINUTE
+            later = [t for t in sells[(tr.wallet, tr.mint)] if t > tr.block_time]
+            if later:
+                over = min(over, later[0] + 10 * MINUTE)
+            last_needed[tr.mint] = max(last_needed.get(tr.mint, over), over)
     log(f"  {len(buys)} tokens bought big enough to copy; looking up their pools and prices")
     for n, (mint, times) in enumerate(buys.items(), 1):
         try:
@@ -140,7 +151,7 @@ def collect_market(rpc: SolanaRpc, gecko: GeckoTerminalPools, provider: MarketDa
         if symbol is None:
             data.notes.append(f"{mint[:6]}…: no pool existed at the first buy")
             continue
-        window_end = min(end, max(times) + copy.exits.max_hold + 5 * MINUTE)
+        window_end = min(end, last_needed[mint])
         try:
             h = fetch_history(provider, symbol, Interval.M1, times[0] - 5 * MINUTE, window_end)
         except ProviderError as err:
