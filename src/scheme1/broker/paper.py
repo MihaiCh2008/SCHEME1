@@ -19,7 +19,8 @@
 
 Every fill pays the taker fee. All fills on a symbol in one candle together use at most
 ``participation_pct`` of the candle's USD volume; a candle without volume fills nothing. Whatever an exit
-couldn't sell rests and fills at the next candles' opens.
+couldn't sell rests and fills at the next candles' opens. ``participation_pct=None`` removes the cap (research
+only: on a pool, a small order can trade more than the minute's volume, at a worse price).
 
 Protective and time-limit exits are run by the broker itself, not by ``decide()``: they were planned when
 the entry was approved, they only reduce risk, and they must work even when the data is degraded.
@@ -54,7 +55,7 @@ UNLIMITED = Decimal("1e30")
 class BrokerConfig:
     fee_pct: Decimal = Decimal("0.25")  # DEX pool fee, paid on every fill
     slippage_pct: Decimal = Decimal("0.25")  # the price moves against every market fill
-    participation_pct: Decimal = Decimal(5)  # share of a candle's USD volume we may trade
+    participation_pct: Decimal | None = Decimal(5)  # share of a candle's USD volume we may trade; None: no cap
     entry_tolerance_pct: Decimal | None = None  # off (D20); set it to skip buys after a jump this big
     entry_ttl_candles: int = 1
     quantity_step: Decimal = Decimal("0.000001")
@@ -62,7 +63,7 @@ class BrokerConfig:
     def __post_init__(self) -> None:
         if self.entry_ttl_candles < 1:
             raise ValueError("entry orders need at least one candle")
-        if not 0 < self.participation_pct <= 100:
+        if self.participation_pct is not None and not 0 < self.participation_pct <= 100:
             raise ValueError("participation must be between 0 and 100 percent")
 
     @property
@@ -243,7 +244,8 @@ class PaperBroker:
             res.orders += self.cancel(t_open, f"desk is {desk_state.value}: no new entries", symbol=sym, side=Side.BUY)
 
         participation = self._owner_config(sym).participation_pct
-        state = _FillState(budget=candle.volume * participation / 100, cash=cash, held=held)
+        budget = UNLIMITED if participation is None else candle.volume * participation / 100
+        state = _FillState(budget=budget, cash=cash, held=held)
         for order in sorted(self.open_orders(sym), key=lambda o: o.created_at):
             if order.not_before > t_open:
                 continue  # decided after this candle opened: its first chance is a later candle

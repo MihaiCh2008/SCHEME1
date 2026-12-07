@@ -153,6 +153,38 @@ def test_the_24_hour_limit_sells_a_copy_position_the_trader_never_sold():
     assert desk.store.orders()[sell.order_id].reason is OrderReason.TIME_LIMIT
 
 
+def test_the_daily_loss_limit_starts_again_on_a_new_day_without_any_candle():
+    desk = PaperDesk(DeskStore(), now=NOW)
+    for i in range(2):                                         # two copies that lose about 90% each
+        pool, at = f"solana:Pool{i}", NOW + timedelta(minutes=i)
+        assert desk.on_trader_trade(trade(mint=f"Mint{i}", sig=f"b{i}", at=at), at,
+                                    market(symbol=pool, at=at)).action == "bought"
+        assert desk.on_trader_trade(trade(Side.SELL, mint=f"Mint{i}", sig=f"s{i}", at=at), at,
+                                    exit_price=D("0.0001")).action == "sold"
+    lost = desk.on_trader_trade(trade(mint="Mint7", sig="b7"), NOW + timedelta(minutes=5),
+                                market(symbol="solana:Pool7", at=NOW + timedelta(minutes=5)))
+    assert lost.action == "skipped" and "daily_loss" in lost.reasons[0]      # more than 5% lost today
+    tomorrow = NOW + timedelta(days=1)                         # no candle or fill since midnight
+    step = desk.on_trader_trade(trade(mint="Mint8", sig="b8", at=tomorrow), tomorrow,
+                                market(symbol="solana:Pool8", at=tomorrow))
+    assert step.action == "bought", step.reasons
+
+
+def test_closing_a_position_whose_exit_waits_for_trading():
+    desk, step = bought_desk()
+    held = step.fills[0].quantity
+    thin = minute(1, "0.001", lo="0.0007", cl="0.0007", vol="1")  # stop hit, but 5% of 1 USD sells almost nothing
+    result, = feed(desk, thin)
+    assert desk.broker.pending_exit(POOL) and desk.ledgers["copy"].quantity(POOL) == held - result.fills[0].quantity
+    later = NOW + timedelta(minutes=10)
+    fills = desk.close_position(POOL, D("0.0006"), later, "price data ended")
+    assert fills[0].price == D("0.0006") * D("0.99") and desk.ledgers["copy"].quantity(POOL) == 0
+    assert not desk.broker.pending_exit(POOL) and desk.copy_symbols() == [] and desk.check() == []
+    trip, = desk.status()["sleeves"]["copy"]["trades"]
+    assert trip.exit_reasons == ["stop_loss"] and trip.closed_at == later
+    assert desk.close_position(POOL, D("0.0006"), later, "again") == []
+
+
 # ------------------------------------------------------------------- sleeves
 
 def test_the_sleeves_keep_separate_books_and_survive_a_restart(tmp_path):

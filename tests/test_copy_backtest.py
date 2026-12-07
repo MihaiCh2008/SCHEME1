@@ -1,9 +1,13 @@
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal as D
 
 from scheme1.backtest import History, summarize
-from scheme1.backtest.copyreplay import CopyData, _pick_pool, price_at, replay, trader_price_usd
+from scheme1.backtest.copyreplay import (
+    CopyData, _pick_pool, _skip_reason, price_at, replay, trader_price_usd, traders_own_results,
+)
 from scheme1.contracts import Interval, PoolSnapshot, SafetyCheck, SafetyReport, SafetyStatus, Side, TraderTrade
+from scheme1.copytrade import CopyConfig
 from scheme1.desk.desk import DeskConfig
 from data_helpers import make_candle
 
@@ -86,3 +90,35 @@ def test_trailing_stop_on_the_tokens_candles_and_reasons_for_skipped_buys():
     small = replay(data([trade(Side.BUY, 0, sol="0.01")], prices), DeskConfig(), "late")
     assert unsafe.run.trades == [] and unsafe.skips["failed safety checks"] == 1
     assert small.run.trades == [] and small.skips["too small to copy"] == 1
+
+
+def test_a_position_still_held_when_the_price_data_ends_is_sold_at_the_last_price():
+    prices = [0.001, 0.001, 0.0007, 0.0006, 0.0006]           # the stop (-20%) is hit in minute 2
+    d = data([trade(Side.BUY, 0)], prices)
+    h = d.prices[MINT]
+    thin = tuple(c if i < 2 else c.model_copy(update={"volume": D(1)}) for i, c in enumerate(h.candles))
+    d.prices[MINT] = History(h.symbol, h.interval, thin, (), 0)  # 5% of 1 USD a minute: the stop can't sell
+    capped = replay(d, DeskConfig(), "late")
+    t, = capped.run.trades
+    assert capped.closed_at_data_end == 1 and t.closed_at == thin[-1].close_time
+    assert t.exit_reasons == ["stop_loss"] and capped.run.in_market[-1] is False
+    no_cap = DeskConfig(copy=replace(CopyConfig(), broker=replace(CopyConfig().broker, participation_pct=None)))
+    free = replay(d, no_cap, "late")
+    f, = free.run.trades
+    assert free.closed_at_data_end == 0 and f.closed_at == thin[2].close_time and f.pnl > t.pnl
+
+
+def test_skip_reasons_keep_the_failed_risk_checks():
+    assert _skip_reason("risk: daily_loss, frequency") == "risk: daily_loss, frequency"
+    assert _skip_reason("failed safety checks: mint_authority_revoked") == "failed safety checks"
+    assert _skip_reason("already 5 copy positions (maximum 5)") == "already 5 copy positions"
+
+
+def test_the_traders_own_results_count_only_tokens_bought_and_sold_in_the_period():
+    other, third = "Other1111111111111111111111111111111111pump", "Third111111111111111111111111111111111pump"
+    trades = [trade(Side.BUY, 0, sol="1", tokens="1000000"), trade(Side.SELL, 3, sol="1.6", tokens="1000000"),
+              trade(Side.SELL, 1, sig="x").model_copy(update={"mint": other}),       # bought before the period
+              trade(Side.BUY, 2, sig="y").model_copy(update={"mint": third})]        # not sold yet
+    own = traders_own_results(data(trades, [0.0001] * 6))["trader4"]
+    assert own.tokens == 1 and own.wins == 1 and own.still_held == 1
+    assert own.spent_usd == 100 and own.profit_usd == 60 and own.return_pct == 60.0   # SOL at 100 USD

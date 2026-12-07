@@ -525,6 +525,10 @@ class PaperDesk:
         with self.store.transaction():
             self.trader_names[trade.wallet] = trade.trader
             self.store.append("trader_trade", trade.signature, now, trade, symbol=market.symbol if market else None)
+            # A new UTC day restarts the daily loss limit (D18), also when no candle or fill came since midnight:
+            # otherwise one bad day would block copy buys until the next candle of a held token.
+            snaps, total, _ = self._snapshots(now)
+            self._track_equity(snaps, total, now)
             if trade.side is Side.BUY:
                 self._copy_buy(trade, market, market_note, now, step)
             else:
@@ -633,6 +637,30 @@ class PaperDesk:
             step.action = "sold" if step.fills else "selling"
             if not step.fills:
                 step.reasons = ["no current price: sells at the next candle's open"]
+
+    def close_position(self, symbol: str, price: Decimal, now: datetime, why: str) -> list[Fill]:
+        """Sell everything held of ``symbol`` now at ``price`` (minus slippage, plus the fee). An exit that was
+        waiting for a candle with enough trading is canceled and keeps its reason. Used by the copy backtest when
+        a token's price data ends; the live loop doesn't call it."""
+        sleeve = self._owner(symbol)
+        led = self.ledgers[sleeve]
+        held = led.quantity(symbol)
+        if held <= 0 or self.broker.guard(symbol) is None:
+            return []
+        orders: list[Order] = []
+        fills: list[Fill] = []
+        with self.store.transaction():
+            waiting = [o for o in self.broker.open_orders(symbol) if o.side is Side.SELL]
+            reason = waiting[0].reason if waiting else OrderReason.TIME_LIMIT
+            canceled = self.broker.cancel(now, why, symbol=symbol)
+            self._record(canceled, [])
+            self._settle(self.broker.exit_now(symbol, reason, price, now, led.cash, held), now, orders, fills)
+            self._note_order(sleeve, symbol, now, count=False)
+            snaps, total, _ = self._snapshots(now)
+            self._record_snapshot(snaps, total, now)
+            self._track_equity(snaps, total, now)
+            self._save_state()
+        return fills
 
     def save_cursors(self, cursors: dict[str, str], names: dict[str, str] | None = None) -> None:
         """Remember where each followed wallet was read up to (and the names the user gave them)."""

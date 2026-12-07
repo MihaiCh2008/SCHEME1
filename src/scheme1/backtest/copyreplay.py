@@ -15,6 +15,12 @@ Two ways to copy, side by side:
 Both go through ``PaperDesk.on_trader_trade`` and the copy sleeve's rules: size, 5 positions, 1% slippage
 and 1% fee, the trailing stop and the 24-hour limit on 1-minute candles, the trader's sell.
 
+**When a token's price data ends** (we download it until the trader's sell + 10 minutes, or the 24-hour
+limit) and the sleeve still holds some of it, the rest is sold at the last price, with the usual slippage
+and fee. This happens when an exit waits for a candle with enough trading (every fill uses at most 5% of a
+candle's volume, D19) or for the next candle with any trade. Without it, such a position would stay open
+for the rest of the test and take one of the 5 places. ``CopyRun.closed_at_data_end`` counts them.
+
 Not known for the past, so not checked: the token's liquidity and its holders when the trade happened.
 """
 
@@ -174,11 +180,78 @@ def collect_market(rpc: SolanaRpc, gecko: GeckoTerminalPools, provider: MarketDa
 
 
 @dataclass
+class OwnResult:
+    """A trader's own round trips in the period: tokens they bought and then sold (at least 99% of them)."""
+
+    tokens: int = 0
+    wins: int = 0
+    spent_usd: Decimal = Decimal(0)
+    profit_usd: Decimal = Decimal(0)
+    still_held: int = 0  # bought in the period and not (fully) sold by its end
+
+    @property
+    def return_pct(self) -> float | None:
+        return float(self.profit_usd / self.spent_usd * 100) if self.spent_usd > 0 else None
+
+
+def traders_own_results(data: CopyData) -> dict[str, OwnResult]:
+    """How each trader did on their own, at their own prices (network fees included), with no delay and none
+    of our costs: the most copying them could earn. A token counts when the trader's first trade of it in the
+    period is a buy; its profit is what the sells brought in minus the cost of the tokens sold."""
+    books: dict[tuple[str, str], dict] = {}
+    for tr in data.trades:
+        key = (tr.trader, tr.mint)
+        if key not in books:
+            if tr.side is Side.SELL:
+                books[key] = {"skip": True}  # bought before the period: its cost is unknown
+                continue
+            books[key] = {"skip": False, "bought": Decimal(0), "spent": Decimal(0), "sold": Decimal(0),
+                          "got": Decimal(0)}
+        b = books[key]
+        if b["skip"]:
+            continue
+        price = trader_price_usd(tr, data.sol_usd)
+        if price is None:
+            b["skip"] = True  # no SOL price at that moment
+            continue
+        if tr.side is Side.BUY:
+            b["bought"] += tr.token_amount
+            b["spent"] += tr.token_amount * price
+        else:
+            b["sold"] += tr.token_amount
+            b["got"] += tr.token_amount * price
+    out: dict[str, OwnResult] = defaultdict(OwnResult)
+    for (trader, _), b in books.items():
+        if b["skip"] or b["bought"] <= 0:
+            continue
+        row = out[trader]
+        share = min(b["sold"] / b["bought"], Decimal(1))
+        if share < Decimal("0.99"):
+            row.still_held += 1
+            continue
+        got = b["got"] * min(Decimal(1), b["bought"] / b["sold"])  # tokens that came from elsewhere don't count
+        profit = got - b["spent"] * share
+        row.tokens += 1
+        row.wins += profit > 0
+        row.spent_usd += b["spent"] * share
+        row.profit_usd += profit
+    return dict(out)
+
+
+@dataclass
 class CopyRun:
     run: BacktestRun
     by_trader: dict[str, dict[str, Decimal | int]]
     followed_buys: Counter  # trader -> buys seen (big enough or not)
     skips: Counter  # reason -> count
+    closed_at_data_end: int = 0  # positions sold at the last price because the token's price data ended
+
+
+def _skip_reason(reason: str) -> str:
+    """A skip reason without its details, but with the names of the risk checks that failed."""
+    if reason.startswith("risk: "):
+        return reason
+    return reason.split(" (")[0].split(":")[0]
 
 
 def replay(data: CopyData, config: DeskConfig, mode: str) -> CopyRun:
@@ -196,6 +269,8 @@ def replay(data: CopyData, config: DeskConfig, mode: str) -> CopyRun:
         events.append((at, 1, ("trade", tr, price)))
     for h in data.prices.values():
         events += [(c.close_time, 0, ("candle", c)) for c in h.candles]
+        if h.candles:
+            events.append((h.candles[-1].close_time, 2, ("data_end", h)))
     events.sort(key=lambda e: (e[0], e[1]))
     ok = ValidationReport(batch_id="copy_backtest", status=DataStatus.OK, candles_in=1, candles_out=1,
                           checked_at=data.start)
@@ -204,12 +279,17 @@ def replay(data: CopyData, config: DeskConfig, mode: str) -> CopyRun:
                       start=data.start, end=data.end, start_equity=copy_ledger.initial_cash,
                       end_equity=copy_ledger.initial_cash)
     followed = Counter()
+    ended = 0
     for at, _, event in events:
         if event[0] == "candle":
             c = event[1]
             if c.symbol not in desk.copy_symbols():
                 continue
             desk.on_candle(CandleInputs(c, ok, watched=False), now=c.close_time)
+        elif event[0] == "data_end":
+            h = event[1]
+            ended += bool(desk.close_position(h.symbol, h.candles[-1].close, at,
+                                              "price data ended: sold at the last price"))
         else:
             tr, price = event[1], event[2]
             if tr.side is Side.BUY:
@@ -247,7 +327,7 @@ def replay(data: CopyData, config: DeskConfig, mode: str) -> CopyRun:
         row["trades"] += 1
         row["wins"] += t.pnl > 0
         row["pnl"] += t.pnl
-    skips = Counter(reason.split(" (")[0].split(":")[0]
+    skips = Counter(_skip_reason(reason)
                     for r in desk.store.records("copy_decision") if r["action"] == "skipped" for reason in r["reasons"])
     desk.store.close()
-    return CopyRun(run=run, by_trader=dict(by_trader), followed_buys=followed, skips=skips)
+    return CopyRun(run=run, by_trader=dict(by_trader), followed_buys=followed, skips=skips, closed_at_data_end=ended)
