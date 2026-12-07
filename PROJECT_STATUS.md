@@ -27,7 +27,7 @@ Command (from the repo root, inside `.venv`):
 python -m pytest
 ```
 
-Result on 2026-12-07, Python 3.13.16: **287 passed, 0 failed, 0 skipped** (23 contract, 44 data-pipeline, 12 feature, 15 safety, 26 on-chain, 14 agent, 35 decision and risk, 18 protective-exit, 9 ledger, 17 broker, 9 audit-store, 13 desk, 3 desk-command, 14 copy-reading, 16 copy-desk, 9 backtest, 4 copy-backtest, 6 study tests). No test uses the network.
+Result on 2026-12-07, Python 3.13.18: **287 passed, 0 failed, 0 skipped** (23 contract, 44 data-pipeline, 12 feature, 15 safety, 26 on-chain, 14 agent, 35 decision and risk, 18 protective-exit, 9 ledger, 17 broker, 9 audit-store, 13 desk, 3 desk-command, 14 copy-reading, 16 copy-desk, 9 backtest, 4 copy-backtest, 6 study tests). No test uses the network.
 
 Live check on 2026-10-12 from the cloud session: `python -m scheme1.data.cli --pool 5zpyutJu9ee6jFymDGoK7F6S5Kczqtc9FomP3ueKuyA9` ingested 299 closed 5m candles and 999 closed 1m candles of BONK/SOL, status ok, no gaps.
 
