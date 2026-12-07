@@ -208,3 +208,14 @@ def test_weights_must_be_valid():
         DeskConfig(weights=(("bot", D("0.9")), ("copy", D("0.1"))))   # below the 20% floor
     with pytest.raises(ValueError):
         DeskConfig(weights=(("bot", D("0.5")), ("copy", D("0.4"))))   # doesn't add up to 1
+
+
+def test_with_too_few_trades_the_rebalance_check_runs_once_a_day():
+    config = DeskConfig(rebalance=RebalanceConfig(min_trades=30, every=timedelta(days=1)))
+    desk = PaperDesk(DeskStore(), config, now=NOW)
+    calls = []
+    real = desk.closed_trades
+    desk.closed_trades = lambda since=None: calls.append(since) or real(since)
+    for hours in (0, 25, 26, 30, 49, 50):   # the first call only starts the clock
+        desk._maybe_rebalance(NOW + timedelta(hours=hours))
+    assert len(calls) == 2                  # at 25 h and 49 h; not at 26, 30 or 50

@@ -642,6 +642,9 @@ class PaperDesk:
         cfg, st = self.config.rebalance, self.rebalance_state
         if st["last_at"] is not None and now - datetime.fromisoformat(st["last_at"]) < cfg.every:
             return
+        checked = st.get("checked_at")
+        if checked is not None and now - datetime.fromisoformat(checked) < timedelta(days=1):
+            return  # too few trades at the last check; reading every trade on every candle would be slow
         snaps, total, _ = self._snapshots(now)
         if st["last_at"] is None:
             self.rebalance_state = {"last_at": now.isoformat(),
@@ -650,6 +653,7 @@ class PaperDesk:
         since = datetime.fromisoformat(st["last_at"])
         trades = self.closed_trades(since)
         if any(len(trades[sl]) < cfg.min_trades for sl in SLEEVES):
+            st["checked_at"] = now.isoformat()
             return
         returns = {sl: snaps[sl].equity / Decimal(st["equity_at_last"][sl]) - 1
                    if Decimal(st["equity_at_last"][sl]) > 0 else ZERO for sl in SLEEVES}

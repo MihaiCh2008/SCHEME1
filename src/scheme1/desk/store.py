@@ -54,6 +54,7 @@ CREATE TABLE IF NOT EXISTS decision_details (
     created_at TEXT NOT NULL,
     payload TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS decision_details_by_time ON decision_details(created_at);
 CREATE TABLE IF NOT EXISTS desk_state (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
