@@ -5,6 +5,10 @@
 Downloads the traders' trades (Helius) and the prices of the tokens they bought (GeckoTerminal), keeps
 them in memory only (D11), replays them through the desk "1 minute late" (like live) and "instant" (at
 the trader's own price), prints a report and writes the details to ``--out``.
+
+A long run can be made safe against a restart: ``--save-trades FILE`` first, then ``--load-trades FILE
+--cache FILE2``. Started again with the same files, it reads what it already downloaded from FILE2
+(kept at most 24 hours, D11) instead of asking again.
 """
 
 from __future__ import annotations
@@ -14,6 +18,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from scheme1.backtest.cache import CachedPools, CachedProvider, CacheFile
 from scheme1.backtest.cli import _json, metrics_line
 from scheme1.backtest.copyreplay import collect, collect_trades, replay
 from scheme1.contracts import TraderTrade
@@ -33,6 +38,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", default="backtest_results")
     parser.add_argument("--save-trades", help="only download the traders' trades and save them to this file")
     parser.add_argument("--load-trades", help="use trades saved with --save-trades (same --days window)")
+    parser.add_argument("--cache", help="keep the price downloads in this file for up to 24 hours (D11), "
+                                        "so a run started again doesn't download them again")
     args = parser.parse_args(argv)
 
     traders = load_traders(args.traders)
@@ -56,8 +63,12 @@ def main(argv: list[str] | None = None) -> int:
         start, end = datetime.fromisoformat(saved["start"]), datetime.fromisoformat(saved["end"])
         loaded = [TraderTrade.model_validate(t) for t in saved["trades"]]
         print(f"loaded {len(loaded)} trades, {start:%Y-%m-%d %H:%M} → {end:%Y-%m-%d %H:%M} UTC", flush=True)
-    data = collect(SolanaRpc(), GeckoTerminalPools(client), GeckoTerminalProvider(client), traders, start, end, config,
-                   log=log, trades=loaded)
+    pools, provider = GeckoTerminalPools(client), GeckoTerminalProvider(client)
+    if args.cache:
+        cache = CacheFile(args.cache)
+        pools, provider = CachedPools(pools, cache), CachedProvider(provider, cache)
+        print(f"downloads kept in {args.cache} for up to 24 hours ({len(cache)} already there)", flush=True)
+    data = collect(SolanaRpc(), pools, provider, traders, start, end, config, log=log, trades=loaded)
 
     runs = {mode: replay(data, config, mode) for mode in ("late", "instant")}
     lines = ["", "Results (the copy sleeve: half of 1000 USD):"]

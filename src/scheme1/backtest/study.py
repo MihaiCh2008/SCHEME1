@@ -14,8 +14,9 @@
 The 95% ranges treat each pool-day as one block: neighbouring candles share most of their future, so counting
 every candle as independent would make the ranges far too narrow.
 
-``--cache FILE`` keeps the downloaded history between runs for at most 24 hours (D11): an older file is
-deleted and the history downloaded again. Put it in a git-ignored folder (``backtest_results/``).
+``--cache FILE --end TIME`` makes a long run safe against a restart: the downloads are kept in FILE for at
+most 24 hours (D11, ``scheme1.backtest.cache``), and a run started again with the same end reads them from
+there. Put the file in a git-ignored folder (``backtest_results/``).
 """
 
 from __future__ import annotations
@@ -32,10 +33,11 @@ from pathlib import Path
 from statistics import fmean
 
 from scheme1.agents import DEFAULT_AGENTS, AgentInputs, run_agents
+from scheme1.backtest.cache import CachedProvider, CacheFile
 from scheme1.backtest.engine import FETCH_WINDOW, assumed_safe, run_backtest
 from scheme1.backtest.history import History, fetch_history
 from scheme1.backtest.metrics import halves, summarize
-from scheme1.contracts import Candle, DataStatus, Interval, Signal, ValidationReport
+from scheme1.contracts import DataStatus, Interval, Signal, ValidationReport
 from scheme1.decision import combine, decide
 from scheme1.desk.desk import DeskConfig
 from scheme1.features import LOOKBACK, compute_features
@@ -43,7 +45,6 @@ from scheme1.features import LOOKBACK, compute_features
 HORIZONS = (6, 12, 24)  # candles after the decision candle: 30, 60 and 120 minutes on 5-minute candles
 MAIN = 1  # index of the horizon used for the 95% range and the cost line (60 minutes)
 BINS = (-1.0, -0.35, 0.0, 0.2, 0.35, 0.5, 0.65, 1.0)
-MAX_CACHE_AGE = timedelta(hours=24)  # D11
 
 
 @dataclass(frozen=True)
@@ -174,32 +175,6 @@ def variants(base: DeskConfig | None = None) -> dict[str, DeskConfig]:
     }
 
 
-# ------------------------------------------------------------------- cache
-
-def save_histories(path: Path, histories: list[History], start: datetime, end: datetime, fetched_at: datetime) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({
-        "fetched_at": fetched_at.isoformat(), "start": start.isoformat(), "end": end.isoformat(),
-        "histories": [{"symbol": h.symbol, "interval": h.interval.value, "calls": h.calls,
-                       "issues": [t.isoformat() for t in h.issue_times],
-                       "candles": [c.model_dump(mode="json") for c in h.candles]} for h in histories]}))
-
-
-def load_histories(path: Path, now: datetime) -> tuple[list[History], datetime, datetime] | None:
-    """The saved history, or None when there is none or it is older than 24 hours (then the file is deleted)."""
-    if not path.exists():
-        return None
-    saved = json.loads(path.read_text())
-    if now - datetime.fromisoformat(saved["fetched_at"]) > MAX_CACHE_AGE:
-        path.unlink()  # D11: GeckoTerminal data isn't kept longer than 24 hours
-        return None
-    histories = [History(symbol=h["symbol"], interval=Interval(h["interval"]),
-                         candles=tuple(Candle.model_validate(c) for c in h["candles"]),
-                         issue_times=tuple(datetime.fromisoformat(t) for t in h["issues"]), calls=h["calls"])
-                 for h in saved["histories"]]
-    return histories, datetime.fromisoformat(saved["start"]), datetime.fromisoformat(saved["end"])
-
-
 # ---------------------------------------------------------------- printing
 
 def _p(x: float | None) -> str:
@@ -227,32 +202,32 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--days", type=int, default=60)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--out", default="backtest_results")
-    parser.add_argument("--cache", help="keep the downloaded history in this file for up to 24 hours (D11)")
+    parser.add_argument("--end", help="end of the period, UTC, like 2026-12-07T21:30 (default: now); "
+                                      "use the same end to resume a run")
+    parser.add_argument("--cache", help="keep the downloads in this file for up to 24 hours (D11)")
     args = parser.parse_args(argv)
 
     names = load_pools(args.pools)
     interval = Interval.M5
     step = interval.duration.total_seconds()
-    now = datetime.now(timezone.utc)
-    cached = load_histories(Path(args.cache), now) if args.cache else None
-    if cached and {h.symbol for h in cached[0]} == set(names) and (cached[2] - cached[1]).days == args.days:
-        histories, start, end = cached
-        print(f"Using the history saved in {args.cache} (deleted after 24 hours).")
-    else:
-        end = datetime.fromtimestamp(now.timestamp() // step * step, timezone.utc)
-        start = end - timedelta(days=args.days)
-        provider = GeckoTerminalProvider(geckoterminal_client())
-        histories = []
-        for sym, name in names.items():
-            try:
-                h = fetch_history(provider, sym, interval, start, end)
-            except ProviderError as err:
-                print(f"  {name}: no history ({err.reason})", flush=True)
-                continue
-            histories.append(h)
-            print(f"  {name}: {len(h.candles)} candles, {len(h.issue_times)} with data issues", flush=True)
-        if args.cache:
-            save_histories(Path(args.cache), histories, start, end, now)
+    end = datetime.fromisoformat(args.end) if args.end else datetime.now(timezone.utc)
+    end = end if end.tzinfo else end.replace(tzinfo=timezone.utc)
+    end = datetime.fromtimestamp(end.timestamp() // step * step, timezone.utc)
+    start = end - timedelta(days=args.days)
+    provider = GeckoTerminalProvider(geckoterminal_client())
+    if args.cache:
+        cache = CacheFile(args.cache)
+        provider = CachedProvider(provider, cache)
+        print(f"downloads kept in {args.cache} for up to 24 hours ({len(cache)} already there)", flush=True)
+    histories = []
+    for sym, name in names.items():
+        try:
+            h = fetch_history(provider, sym, interval, start, end)
+        except ProviderError as err:
+            print(f"  {name}: no history ({err.reason})", flush=True)
+            continue
+        histories.append(h)
+        print(f"  {name}: {len(h.candles)} candles, {len(h.issue_times)} with data issues", flush=True)
     histories = [h for h in histories if len(h.candles) > LOOKBACK]
     print(f"Study (research only), {start:%Y-%m-%d %H:%M} → {end:%Y-%m-%d %H:%M} UTC, {len(histories)} pools, "
           f"5m candles. Market data: GeckoTerminal. {ATTRIBUTION}", flush=True)

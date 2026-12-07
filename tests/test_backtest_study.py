@@ -1,8 +1,7 @@
 import math
-from datetime import timedelta
 
 from scheme1.backtest.study import (
-    HORIZONS, Row, block_mean_ci, load_histories, save_histories, score_rows, score_table, spearman, variants,
+    HORIZONS, Row, block_mean_ci, score_rows, score_table, spearman, variants,
 )
 from scheme1.features import LOOKBACK
 from data_helpers import SYMBOL
@@ -59,13 +58,3 @@ def test_variants_change_one_rule_each_and_turn_the_stops_off():
     assert v["entry bar 0.5"].strategy.buy_threshold == 0.5 and v["entry bar 0.5"].strategy.exit_score == 0
     assert v["no early exit on the score"].strategy.exit_score < -1
     assert v["no early exit on the score"].exits == base.exits
-
-
-def test_saved_history_is_deleted_after_24_hours(tmp_path):
-    h = history(walk(70))
-    path = tmp_path / "history.json"
-    save_histories(path, [h], T0, T0 + timedelta(days=1), fetched_at=T0)
-    loaded, start, end = load_histories(path, T0 + timedelta(hours=23))
-    assert loaded[0].candles == h.candles and start == T0 and end == T0 + timedelta(days=1)
-    assert load_histories(path, T0 + timedelta(hours=25)) is None  # D11
-    assert not path.exists()
