@@ -39,5 +39,3 @@ The inputs hold GeckoTerminal data, so they are deleted after 24 hours (D11). Th
 - **Copy sleeve:** the 4 traders in `copy_traders.txt`, read every minute (Helius); copy rules D23, D24.
 - Started after the 30-day copy test's downloads end: both use GeckoTerminal's small limit (about 4 requests a minute from this machine).
 - `audit` and `verify` run every hour, and `replay-check` at about 20 hours; the results go into the run log.
-EOF
-echo written
