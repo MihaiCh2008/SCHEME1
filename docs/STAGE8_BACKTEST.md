@@ -1,6 +1,6 @@
 # Stage 8: Backtesting
 
-_Built and run 2026-12-07. Simulation only._
+_Built and run 2026-12-07 and 08. Simulation only._
 
 ## 1. How it works
 
@@ -94,3 +94,56 @@ What it means:
 - **The 5% volume limit hurts copies.** In a thin pump.fun minute a stop can sell almost nothing while the price keeps falling. Without the limit (research run) the loss is about half. Copy buys and the trader's sells already have no such limit (D23); stops still do. Changing that is a broker rule (D19), so it needs the user's OK.
 - Exits (1 minute late): 76 stops, 19 trader sells, 5 time limits. Buys not copied: 65 daily loss limit, 57 order limits (20 a day, 15 minutes per coin), 40 no price history, 25 drawdown limit, 23 failed mint checks, 17 already holding the coin, 8 other.
 - Liquidity at the time is unknown, so this test copied coins the live desk refuses (under $5k liquidity). Example: FJm6Fg…pump, whose only listed DEX pool held almost nothing. GeckoTerminal also doesn't list every pool: the trader's $610 buy of that coin isn't in its candles.
+
+### 8c. Why the bot loses: does the score predict the price?
+
+Same 60 days and 14 pools: 236,121 candles with a score (candles with a data issue in the last 80 left out). For each one: the combined score, exactly as the desk computes it, and what a buy at the next open made 30, 60 and 120 minutes later, before costs. The 95% ranges count each pool-day as one block. Details: `backtest_results/study_20261207_1935_60d.json` (git-ignored).
+
+| Combined score | Candles | Return 60 minutes later (95% range) | Beat the ~1% cost |
+| --- | --- | --- | --- |
+| −1.00 to −0.35 (most bearish) | 48,745 | +0.035% (−0.004% to +0.073%) | 15.7% |
+| −0.35 to 0.00 | 78,448 | −0.035% | 11.5% |
+| 0.00 to +0.20 | 43,570 | −0.057% | 10.3% |
+| +0.20 to +0.35 | 27,239 | −0.073% | 11.0% |
+| +0.35 to +0.50 (the bot buys from here) | 20,472 | −0.098% | 11.5% |
+| +0.50 to +0.65 | 13,477 | −0.091% | 13.9% |
+| +0.65 to +1.00 (most bullish) | 4,170 | −0.185% (−0.289% to −0.081%) | 16.8% |
+
+| Rule variant (all 14 pools, safety assumed, drawdown and daily stops off) | Trades | Won | Return | Average trade (95% range) | Before costs |
+| --- | --- | --- | --- | --- | --- |
+| Current rules | 712 | 15.3% | −43.4% | −1.10% (−1.19% to −1.01%) | −3.2% |
+| Entry bar 0.5 instead of 0.35 | 708 | 16.0% | −44.0% | −1.07% (−1.18% to −0.97%) | −1.4% |
+| No early exit when the score falls to 0 | 811 | 18.1% | −48.8% | −1.13% (−1.23% to −1.04%) | −3.8% |
+| Both | 750 | 18.0% | −47.0% | −1.10% (−1.21% to −0.99%) | −2.8% |
+
+What it means:
+- **The score doesn't predict the price.** A higher score came before a slightly *lower* return, not a higher one (rank correlation −0.08, the same in both halves). The differences are tiny: at most 0.2% after an hour, while a round trip costs about 1%. On average every candle was followed by −0.04% an hour (the market fell); the most bearish scores did a little better than that, the most bullish a little worse.
+- On the candles where the bot buys, the next hour made −0.04% on average (95% range −0.09% to +0.01%): nothing to pay the 1% cost with. First half +0.02%, second half −0.10%.
+- **No tested rule change helps.** All four variants lose about 1.1% a trade: the cost plus a little. A higher entry bar or no early exit only changes which trades are made. Every variant lost in both halves of the period.
+- So no threshold or exit tweak can fix the bot. It needs a signal that predicts moves bigger than the cost, which is a new strategy idea for the user to decide on.
+
+## 3. Limits of these tests
+
+- **Survivors only:** the 14 bot pools are big coins that still exist today. Coins that died in these 60 days are missing, which makes the bot look better, not worse.
+- **Safety from today:** there is no history of liquidity, holders or mint settings. The bot test uses today's report (or assumes safe), the copy test today's mint settings only.
+- **Assumed costs:** 0.25% fee and 0.25% slippage a side for the bot, 1% and 1% for copies. Real slippage in thin pools can be higher.
+- **Candles, not single trades:** 5-minute candles for the bot, 1-minute for copies. Inside a candle the order of high and low is unknown, so a stop is assumed first (the worse case). Nothing faster than a minute can be measured.
+- **One market period:** 60 days in which all 14 coins fell 34% to 59%, and one week of copy trades. A rising market may give other numbers.
+- **Small copy sample:** 100 copies in all, 4 to 50 per trader. The ranges are wide.
+- **The 8c variants turn off the drawdown stop and the daily limit,** so they trade more than the real desk would.
+
+## 4. Summary and what's next
+
+| Question | Answer |
+| --- | --- |
+| Does the bot strategy make money? | **No.** It loses about its costs: −0.94% a trade, and the 20% drawdown stop came on day 28. |
+| Does its score predict the price? | **No.** Higher scores came before slightly lower returns. |
+| Holder rule c instead of b? (D21 reminder) | **No:** c lost twice as fast. Keep b. |
+| Price-jump limit on buys? (D20) | No difference. Keep it off. |
+| Does copying the 4 traders make money? | **Not one minute late:** −15% in 7 days. They lost money themselves that week. |
+
+Nothing in the strategy, risk or broker rules was changed by Stage 8. One bug was fixed (the daily loss limit's new day, section 2, 8b). Proposals, each needing the user's OK and a DECISIONS entry:
+1. Keep both sleeves on paper. Don't tune the bot further with this signal; a new signal idea comes first.
+2. Copy stops without the 5% volume limit, like copy buys and trader sells already are: the copy loss halved in the research run.
+3. Test the traders over more weeks before trusting any of them (GeckoTerminal keeps 1-minute candles for 30+ days; a 30-day copy test needs about 4 hours of downloads).
+4. Then Stage 9 (end-to-end proof): run the paper desk live for some days and check every record.
