@@ -122,6 +122,24 @@ What it means:
 - **No tested rule change helps.** All four variants lose about 1.1% a trade: the cost plus a little. A higher entry bar or no early exit only changes which trades are made. Every variant lost in both halves of the period.
 - So no threshold or exit tweak can fix the bot. It needs a signal that predicts moves bigger than the cost, which is a new strategy idea for the user to decide on.
 
+### 8d. New signal ideas for the bot (written down before any result, 2026-12-08)
+
+The user asked for a new signal after 8c. To avoid fooling ourselves, the ideas and the rule for judging them are fixed here **before** any of them was run on the data:
+
+| Idea | Buy when (at a 5-minute close) | Why it could work |
+| --- | --- | --- |
+| A dip | the price fell at least 4%, 7% or 10% in the last hour | memecoins overshoot on panic and bounce |
+| B dip + volume | as A (4% or 7%), and the last hour traded at least twice the 4-hour average | real selling pressure that runs out |
+| C breakout | the close is above the highest price of the 4 hours before, with the last hour's volume 1.5× or 3× the 4-hour average | FOMO waves keep going |
+| D volume spike | one candle trades 5× or 10× the 4-hour average and closes 1%+ up | a buyer wave starting |
+| E pullback in an uptrend | the price is above its 24-hour average and RSI(14) ≤ 35 or ≤ 25 | buy a short dip inside a rise |
+| Baseline | a buy every hour, no signal | must lose about the costs |
+
+- Same data as 8a/8c (14 pools, 60 days, 5-minute candles), split in two: **TRAIN** = the first 30 days, **TEST** = the last 30.
+- Each trade uses the user's exits (D16, D17): take profit +5%, stop 3% under the entry then 2% under the highest price, 2-hour limit; costs as the desk (0.25% slippage and 0.25% fee each side). One position per pool, 15 minutes between trades, no buy after a data issue in the last 80 candles.
+- **The rule:** the idea that makes the most after costs per trade on TRAIN (with at least 30 trades) is the only candidate. It passes only if, on TEST, it also makes money after costs per trade, with at least 30 trades and on at least half of the pools that traded. Only then is it run through the real desk on both halves, and it becomes the bot's strategy only if that holds too (a DECISIONS entry).
+- Script: kept outside the repository with the data (D11); its results are copied here.
+
 ## 3. Limits of these tests
 
 - **Survivors only:** the 14 bot pools are big coins that still exist today. Coins that died in these 60 days are missing, which makes the bot look better, not worse.
