@@ -13,7 +13,7 @@ _Started 2026-12-08. Simulation only: no wallet, no key, no real orders._
 | 3 | **Every record makes sense** | `audit` (new): every order explained by a decision or a followed trader's trade and an approved risk verdict; no look-ahead; exact costs; one sleeve per token; order limits kept | **built** |
 | 4 | A restart loses nothing | stop and start the desk during the run; `verify` and `audit` stay clean | to do |
 | 5 | Live = backtest | `replay-check` (new): the desk records everything it is handed for 24 hours (D11); a fresh desk replays it and must write the same decisions, orders, fills, desk events and final equity | **built** |
-| 6 | Nothing gets stuck | no exit waits for hours, no copy position outlives the 24-hour limit, the daily limit starts again each UTC day | to check in the run |
+| 6 | Nothing gets stuck | `audit` on a live desk (new): no exit has waited more than an hour; no position is held more than 15 minutes past its time limit (2 hours bot, 24 hours copy). The daily limit's new day: unit test since 2026-12-07 | **built**, to watch in the run |
 
 ## 2. The record check (`scheme1.desk.audit`)
 
@@ -24,6 +24,7 @@ _Started 2026-12-08. Simulation only: no wallet, no key, no real orders._
 3. **Costs** to the last digit: each sleeve's slippage and fee.
 4. **Holdings:** one sleeve per token; nothing sold that wasn't held.
 5. **Limits:** at most 20 new orders per sleeve and UTC day; 15 minutes between orders on one token.
+6. **Nothing stuck** (the command, on a live desk): no exit waiting more than an hour, no position held more than 15 minutes past its time limit.
 
 Every backtest now runs the same check on its own desk and prints `records check (Stage 9)`. Tests: `tests/test_desk_audit.py` (a clean bot and copy trade pass; an order without a verdict, look-ahead, wrong costs, selling more than held, a token in two sleeves and broken limits are all found). On the random-price backtest (many trades through the real desk) it finds nothing, as it should.
 

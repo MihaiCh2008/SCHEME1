@@ -12,6 +12,8 @@ audit reads every record and checks that the story they tell holds together:
 4. **Holdings.** A token is held by one sleeve at a time, and nothing is sold that wasn't held.
 5. **Limits.** A new buy comes after fewer than ``max_orders_per_day`` orders of its sleeve that UTC day,
    and at least ``cooldown`` after the last order on the same token.
+6. **Nothing stuck** (only with ``now``, for a live desk): no exit has waited more than an hour, and no
+   position is held more than 15 minutes past its sleeve's time limit (2 hours bot, 24 hours copy).
 
 Each finding names the record and says what is wrong in plain words. No finding: the records agree.
 Costs and limits are checked against the ``DeskConfig`` given, which must be the one the desk ran with.
@@ -21,7 +23,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 from scheme1.accounting import fee_for
@@ -50,7 +52,7 @@ def _short(order_id: str) -> str:
     return order_id[:12]
 
 
-def audit(store: DeskStore, config: DeskConfig | None = None) -> AuditReport:
+def audit(store: DeskStore, config: DeskConfig | None = None, now: datetime | None = None) -> AuditReport:
     config = config or DeskConfig()
     rep = AuditReport()
     ok, msg = store.verify_chain()
@@ -81,6 +83,8 @@ def audit(store: DeskStore, config: DeskConfig | None = None) -> AuditReport:
     _costs(rep, fills, latest, config)
     _holdings(rep, fills, latest)
     _limits(rep, first, config)
+    if now is not None:
+        _stuck(rep, fills, latest, config, now)
     return rep
 
 
@@ -190,3 +194,33 @@ def _limits(rep, first: dict[str, Order], config: DeskConfig) -> None:
             by_day[(o.sleeve, o.created_at.date())] += 1
         if o.symbol not in last_on or o.created_at > last_on[o.symbol]:
             last_on[o.symbol] = o.created_at
+
+
+STUCK_EXIT = timedelta(hours=1)
+LATE = timedelta(minutes=15)
+
+
+def _stuck(rep, fills: list[Fill], latest, config: DeskConfig, now: datetime) -> None:
+    for o in latest.values():
+        if o.is_open and o.side is Side.SELL and now - o.created_at > STUCK_EXIT:
+            rep.findings.append(f"order {_short(o.order_id)} ({o.sleeve} exit of {o.symbol}): waiting since "
+                                f"{o.created_at:%m-%d %H:%M} UTC, {int((now - o.created_at).total_seconds() // 60)} minutes")
+    held: dict[tuple[str, str], Decimal] = defaultdict(lambda: ZERO)
+    since: dict[tuple[str, str], datetime] = {}
+    for f in fills:
+        o = latest.get(f.order_id)
+        if o is None:
+            continue
+        key = (o.sleeve, f.symbol)
+        if f.side is Side.BUY:
+            if held[key] <= 0:
+                since[key] = f.filled_at
+            held[key] += f.quantity
+        else:
+            held[key] -= f.quantity
+    for (sleeve, symbol), qty in held.items():
+        limit = config.exits[sleeve].max_hold + LATE
+        if qty > 0 and now - since[(sleeve, symbol)] > limit:
+            hours = (now - since[(sleeve, symbol)]).total_seconds() / 3600
+            rep.findings.append(f"{sleeve} position in {symbol}: held {hours:.1f} hours, past its "
+                                f"{config.exits[sleeve].max_hold.total_seconds() / 3600:g}-hour limit")

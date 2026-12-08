@@ -94,3 +94,15 @@ def test_a_token_in_two_sleeves_and_broken_limits_are_found():
     assert found(rep, "the bot sleeve already holds this token")
     assert found(rep, "after the last order on the token")
     assert found(rep, "20 orders already that day (limit 20)")
+
+
+def test_a_live_desk_with_a_waiting_exit_or_a_position_past_its_limit_is_stuck():
+    desk = bot_desk(stop=66)                                   # holding since candle 64 (05:20)
+    buy = the_buy(desk)
+    assert audit(desk.store, desk.config, now=buy.created_at + timedelta(hours=2)).ok   # within 2 h + 15 min
+    late = audit(desk.store, desk.config, now=buy.created_at + timedelta(hours=3))
+    assert any("past its 2-hour limit" in f for f in late.findings)
+    waiting = order(at=buy.created_at + timedelta(minutes=30), side=Side.SELL, reason=OrderReason.STOP_LOSS)
+    add(desk, waiting)
+    rep = audit(desk.store, desk.config, now=buy.created_at + timedelta(minutes=100))
+    assert any("waiting since" in f and "70 minutes" in f for f in rep.findings)

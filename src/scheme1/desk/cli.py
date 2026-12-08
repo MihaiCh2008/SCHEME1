@@ -273,13 +273,13 @@ def cmd_audit(args: argparse.Namespace) -> int:
     desk = _existing_desk(args.db)
     if desk is None:
         return 1
-    rep = audit(desk.store, desk.config)
+    rep = audit(desk.store, desk.config, now=datetime.now(timezone.utc))
     findings = desk.check() + rep.findings
     print(f"Paper desk records (simulation only): {rep.counts['records']} records, {rep.counts['fills']} fills")
     for key in sorted(k for k in rep.counts if k.startswith(("decisions", "orders"))):
         print(f"  {key}: {rep.counts[key]}")
-    print("result: " + ("ok: every order explained, no look-ahead, costs exact, one sleeve per token, limits kept"
-                        if not findings else f"{len(findings)} problem(s)"))
+    print("result: " + ("ok: every order explained, no look-ahead, costs exact, one sleeve per token, limits kept, "
+                        "nothing stuck" if not findings else f"{len(findings)} problem(s)"))
     for f in findings[:50]:
         print(f"  {f}")
     desk.store.close()
