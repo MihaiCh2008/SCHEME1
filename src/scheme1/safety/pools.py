@@ -10,6 +10,9 @@ Verified 2026-10-12:
 - GeckoTerminal ``GET /api/v2/networks/solana/tokens/{mint}/pools`` lists a token's pools with the same
   attributes; ``main_pool`` picks the one with the most 24-hour volume where the token is the base.
   DexScreener reports no liquidity for pump.fun bonding curves.
+- GeckoTerminal ``GET /api/v2/networks/solana/tokens/multi/{mint,mint,...}?include=top_pools`` (up to 30
+  tokens, checked 2026-12-08): ``data[].relationships.top_pools.data[].id`` points into ``included[]`` pools
+  with the attributes above. It lists one top pool per token, and none for many dead pump.fun coins.
 Neither response is stored (provider-data retention, D11).
 """
 
@@ -27,6 +30,7 @@ from scheme1.data.providers.base import ProviderError
 from scheme1.data.providers.geckoterminal import API_VERSION_HEADER, BASE_URL, split_symbol
 
 DEXSCREENER_URL = "https://api.dexscreener.com/latest/dex/pairs"
+MULTI_MAX = 30  # tokens per /tokens/multi request
 _UA = {"User-Agent": "scheme1-paper-desk/0.1"}
 
 
@@ -85,19 +89,40 @@ class GeckoTerminalPools:
         """Every listed pool where the token is the base token, with its DEX id (``pump-fun`` is a pump.fun
         bonding curve), most traded (24 hours) first."""
         body, payload = _get(self._client, self.name, f"{BASE_URL}/networks/{network}/tokens/{mint}/pools?page=1")
-        found: list[tuple[Decimal, PoolSnapshot, str]] = []
         try:
-            for pool in payload["data"]:
-                attrs = pool["attributes"]
-                rel = pool.get("relationships", {})
-                base = (rel.get("base_token", {}).get("data") or {}).get("id", "")
-                if base == f"{network}_{mint}":
-                    volume = _decimal((attrs.get("volume_usd") or {}).get("h24")) or Decimal(0)
-                    dex = (rel.get("dex", {}).get("data") or {}).get("id", "")
-                    found.append((volume, self._to_snapshot(f"{network}:{attrs['address']}", network, attrs, base, body),
-                                  dex))
+            return self._ranked(payload["data"], mint, network, body)
         except (KeyError, TypeError, AttributeError) as err:
             raise ProviderError(self.name, "bad_payload", f"{type(err).__name__}: {err}") from err
+
+    def top_pools(self, mints: list[str], network: str = "solana") -> dict[str, list[tuple[PoolSnapshot, str]]]:
+        """The listed top pools of up to 30 tokens in one request, like ``token_pools`` for each. A token with no
+        top pool listed (many dead pump.fun coins) gets an empty list: ask ``token_pools`` for it."""
+        if not 0 < len(mints) <= MULTI_MAX:
+            raise ValueError(f"1 to {MULTI_MAX} tokens per request")
+        url = f"{BASE_URL}/networks/{network}/tokens/multi/{','.join(mints)}?include=top_pools"
+        body, payload = _get(self._client, self.name, url)
+        out: dict[str, list[tuple[PoolSnapshot, str]]] = {m: [] for m in mints}
+        try:
+            included = {p["id"]: p for p in payload.get("included") or [] if p.get("type") == "pool"}
+            for token in payload["data"]:
+                mint = token["id"].removeprefix(f"{network}_")
+                refs = (token.get("relationships", {}).get("top_pools", {}).get("data") or [])
+                if mint in out:
+                    out[mint] = self._ranked([included[r["id"]] for r in refs if r["id"] in included], mint, network, body)
+        except (KeyError, TypeError, AttributeError) as err:
+            raise ProviderError(self.name, "bad_payload", f"{type(err).__name__}: {err}") from err
+        return out
+
+    def _ranked(self, pools: list[dict], mint: str, network: str, body: bytes) -> list[tuple[PoolSnapshot, str]]:
+        found: list[tuple[Decimal, PoolSnapshot, str]] = []
+        for pool in pools:
+            attrs = pool["attributes"]
+            rel = pool.get("relationships", {})
+            base = (rel.get("base_token", {}).get("data") or {}).get("id", "")
+            if base == f"{network}_{mint}":
+                volume = _decimal((attrs.get("volume_usd") or {}).get("h24")) or Decimal(0)
+                dex = (rel.get("dex", {}).get("data") or {}).get("id", "")
+                found.append((volume, self._to_snapshot(f"{network}:{attrs['address']}", network, attrs, base, body), dex))
         return [(snap, dex) for _, snap, dex in sorted(found, key=lambda x: x[0], reverse=True)]
 
     def main_pool(self, mint: str, network: str = "solana") -> PoolSnapshot:

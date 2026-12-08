@@ -52,6 +52,8 @@ def test_status_and_controls_from_the_command_line(tmp_path, capsys):
     assert main(["--db", db, "kill", "--reason", "test"]) == 0 and "emergency_stop" in capsys.readouterr().out
     assert main(["--db", db, "reset"]) == 0 and "state: normal" in capsys.readouterr().out
     assert main(["--db", db, "verify"]) == 0
+    capsys.readouterr()
+    assert main(["--db", db, "audit"]) == 0 and "result: ok" in capsys.readouterr().out
 
 
 # ---------------------------------------------------------------- copy loop

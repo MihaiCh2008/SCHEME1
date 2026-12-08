@@ -53,6 +53,13 @@ def metrics_line(label: str, m: Metrics) -> str:
             f"  avg trade {_pct(m.avg_trade_pct):>7s} 95% {ci}{flag}")
 
 
+def records_line(runs) -> str:
+    """The Stage 9 record check of every run's desk, in one line."""
+    found = [f for run in runs for f in run.audit_findings]
+    return "records check (Stage 9): " + ("ok, every order explained, no look-ahead, costs exact" if not found
+                                          else f"{len(found)} problems, first: {found[0]}")
+
+
 def report(runs: dict[str, BacktestRun], admitted: dict[str, list[str]], names: dict[str, str],
            today: dict[str, dict[str, SafetyReport]], notes: list[str]) -> list[str]:
     lines = ["", "Safety today (used for the whole period; no history of it exists):"]
@@ -72,6 +79,7 @@ def report(runs: dict[str, BacktestRun], admitted: dict[str, list[str]], names: 
     for label, run in runs.items():
         lines.append("  " + metrics_line(label, summarize(run)))
     lines += [f"  note: {n}" for n in notes]
+    lines.append("  " + records_line(runs.values()))
     main = runs.get("all pools, jump limit off")
     if main is not None:
         first, second = halves(main)

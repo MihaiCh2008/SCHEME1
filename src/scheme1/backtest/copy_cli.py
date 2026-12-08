@@ -20,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from scheme1.backtest.cache import CachedPools, CachedProvider, CacheFile
-from scheme1.backtest.cli import _json, metrics_line
+from scheme1.backtest.cli import _json, metrics_line, records_line
 from scheme1.backtest.copyreplay import collect, collect_trades, replay, traders_own_results
 from scheme1.contracts import TraderTrade
 from scheme1.backtest.metrics import halves, summarize
@@ -98,7 +98,7 @@ def main(argv: list[str] | None = None) -> int:
               f"Exits: {m.exits}; time in the market {m.time_in_market_pct:.1f}%; fees {m.fees:.2f} USD",
               f"Sold at the last price because the token's price data ended: "
               f"{', '.join(f'{cr.run.label} {cr.closed_at_data_end}' for cr in runs.values())}",
-              f"Requests: {data.rpc_calls} to Helius"]
+              f"Requests: {data.rpc_calls} to Helius", records_line(cr.run for cr in runs.values())]
     lines += [f"  note: {n}" for n in data.notes[:15]] + ([f"  ... {len(data.notes) - 15} more notes"]
                                                           if len(data.notes) > 15 else [])
     print("\n".join(lines))

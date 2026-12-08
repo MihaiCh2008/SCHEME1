@@ -22,6 +22,7 @@ from decimal import Decimal
 from scheme1.accounting import RoundTrip, gross_pnl, round_trips
 from scheme1.backtest.history import History
 from scheme1.contracts import DataStatus, SafetyCheck, SafetyReport, SafetyStatus, Signal, ValidationReport
+from scheme1.desk.audit import audit
 from scheme1.desk.desk import CandleInputs, DeskConfig, PaperDesk
 from scheme1.desk.store import DeskStore
 from scheme1.features import LOOKBACK, compute_features
@@ -54,6 +55,7 @@ class BacktestRun:
     fees: Decimal = Decimal(0)
     gross_pnl: Decimal = Decimal(0)  # closed trades with no fees and no slippage
     first_last: dict[str, tuple[Decimal, Decimal]] = field(default_factory=dict)  # first open, last close per pool
+    audit_findings: list[str] = field(default_factory=list)  # Stage 9 record check of the desk that ran (empty: ok)
 
 
 def run_backtest(histories: list[History], config: DeskConfig, safety: dict[str, SafetyReport],
@@ -100,5 +102,6 @@ def run_backtest(histories: list[History], config: DeskConfig, safety: dict[str,
     run.fees = bot.fees_paid
     run.end_equity = run.equity[-1][1] if run.equity else bot.initial_cash
     run.first_last = {h.symbol: (h.candles[0].open, h.candles[-1].close) for h in histories}
+    run.audit_findings = desk.check() + audit(desk.store, config).findings
     desk.store.close()
     return run

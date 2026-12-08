@@ -80,6 +80,7 @@ def test_replay_uses_the_real_desk_and_is_repeatable():
     trade, = first.trades
     assert trade.exit_reasons == ["stop_loss"] and first.buy_signals >= 1
     assert first.end_equity == first.start_equity + trade.pnl and first.start_equity == 500
+    assert first.audit_findings == []                  # Stage 9: the desk's records agree with each other
 
 
 def test_no_look_ahead_the_future_never_changes_the_past():
@@ -118,8 +119,9 @@ def test_halves_split_the_trades():
 
 def test_on_random_prices_the_strategy_loses_about_its_costs():
     """A backtester that finds profit in pure noise is broken. Zero drift: the costs must show."""
-    m = summarize(backtest(walk(3000, drift=0.0, seed=11)))
-    assert m.closed_trades >= 30 and m.return_pct < 0
+    run = backtest(walk(3000, drift=0.0, seed=11))
+    m = summarize(run)
+    assert m.closed_trades >= 30 and m.return_pct < 0 and run.audit_findings == []
     assert m.ci95_pct[0] < 0                            # no proof of an edge
 
 

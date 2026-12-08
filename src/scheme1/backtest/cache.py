@@ -91,7 +91,27 @@ class CachedPools:
         key = f"pools|{network}|{mint}"
         saved = self.cache.get(key)
         if saved is not None:
-            return [(PoolSnapshot.model_validate(snap), dex) for snap, dex in saved]
+            return _pools(saved)
         pools = self.inner.token_pools(mint, network)
-        self.cache.put(key, [[snap.model_dump(mode="json"), dex] for snap, dex in pools])
+        self.cache.put(key, _saved(pools))
         return pools
+
+    def top_pools(self, mints: list[str], network: str = "solana") -> dict[str, list[tuple[PoolSnapshot, str]]]:
+        """``top_pools`` of a pool source, kept per token: only the tokens not kept yet are asked for."""
+        out = {m: _pools(self.cache.get(f"top|{network}|{m}")) for m in mints
+               if self.cache.get(f"top|{network}|{m}") is not None}
+        missing = [m for m in mints if m not in out]
+        if missing:
+            fetched = self.inner.top_pools(missing, network)
+            for m in missing:
+                self.cache.put(f"top|{network}|{m}", _saved(fetched.get(m, [])))
+                out[m] = fetched.get(m, [])
+        return out
+
+
+def _saved(pools: list[tuple[PoolSnapshot, str]]) -> list:
+    return [[snap.model_dump(mode="json"), dex] for snap, dex in pools]
+
+
+def _pools(saved: list) -> list[tuple[PoolSnapshot, str]]:
+    return [(PoolSnapshot.model_validate(snap), dex) for snap, dex in saved]

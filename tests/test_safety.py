@@ -129,3 +129,21 @@ def test_report_contract_ties_tradable_to_checks():
         SafetyReport(symbol=SYM, checked_at=NOW, checks=(passed, failed), safety_config_version="s", tradable=True)
     with pytest.raises(ValidationError):
         SafetyReport(symbol=SYM, checked_at=NOW, checks=(), safety_config_version="s", tradable=True)
+
+
+def test_top_pools_of_many_tokens_in_one_request():
+    other = "Mint2222222222222222222222222222222222222222"[:44]
+    pool = {"id": f"solana_{POOL}", "type": "pool",
+            "attributes": {"address": POOL, "reserve_in_usd": "5934.79", "pool_created_at": "2026-11-07T03:05:47Z",
+                           "volume_usd": {"h24": "656.5"}},
+            "relationships": {"base_token": {"data": {"id": f"solana_{MINT}"}}, "dex": {"data": {"id": "pumpswap"}}}}
+    body = json.dumps({"data": [
+        {"id": f"solana_{MINT}", "type": "token", "relationships": {"top_pools": {"data": [{"id": f"solana_{POOL}"}]}}},
+        {"id": f"solana_{other}", "type": "token", "relationships": {"top_pools": {"data": []}}}],
+        "included": [pool]}).encode()
+    found = GeckoTerminalPools(client(body), now=lambda: NOW).top_pools([MINT, other, "Unknown"])
+    (snap, dex), = found[MINT]
+    assert snap.symbol == SYM and dex == "pumpswap" and snap.liquidity_usd == Decimal("5934.79")
+    assert found[other] == [] and found["Unknown"] == []      # no top pool listed: ask for that token alone
+    with pytest.raises(ValueError):
+        GeckoTerminalPools(client(body)).top_pools([MINT] * 31)

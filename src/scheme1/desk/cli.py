@@ -2,7 +2,7 @@
 
     python -m scheme1.desk.cli run [--pool <pool address> ...] [--traders copy_traders.txt] [--steps N]
     python -m scheme1.desk.cli status
-    python -m scheme1.desk.cli pause --reason "..." | resume | kill --reason "..." | reset | verify
+    python -m scheme1.desk.cli pause --reason "..." | resume | kill --reason "..." | reset | verify | audit
 
 ``run`` has two parts (D23):
 - **Bot pools** (``--pool``): after each 5-minute candle closes, fetch candles, check token safety and run
@@ -12,6 +12,10 @@
   wallets' new trades and copy them, then run the copy positions' 1-minute candles (trailing stop,
   24-hour limit). Trades from before the desk started are never copied.
 Ctrl+C stops it safely: every step is saved whole or not at all.
+
+``verify`` checks the audit log's hash chain and the books. ``audit`` (Stage 9) also checks every record:
+each order explained by a decision or a trader's trade and an approved risk verdict, no look-ahead, exact
+costs, one sleeve per token, and the order limits (``scheme1.desk.audit``).
 
 All GeckoTerminal requests share one paced client (8 a minute). Everything is stored in ``--db``
 (default desk.db): candles (24 hours), the audit log and the desk state.
@@ -259,6 +263,25 @@ def cmd_status(args: argparse.Namespace) -> int:
     return 0 if not problems else 1
 
 
+def cmd_audit(args: argparse.Namespace) -> int:
+    from scheme1.desk.audit import audit
+
+    desk = _existing_desk(args.db)
+    if desk is None:
+        return 1
+    rep = audit(desk.store, desk.config)
+    findings = desk.check() + rep.findings
+    print(f"Paper desk records (simulation only): {rep.counts['records']} records, {rep.counts['fills']} fills")
+    for key in sorted(k for k in rep.counts if k.startswith(("decisions", "orders"))):
+        print(f"  {key}: {rep.counts[key]}")
+    print("result: " + ("ok: every order explained, no look-ahead, costs exact, one sleeve per token, limits kept"
+                        if not findings else f"{len(findings)} problem(s)"))
+    for f in findings[:50]:
+        print(f"  {f}")
+    desk.store.close()
+    return 0 if not findings else 1
+
+
 def _control(args: argparse.Namespace) -> int:
     desk = _existing_desk(args.db)
     if desk is None:
@@ -303,11 +326,14 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--reason", default="")
     for name in ("resume", "reset", "verify"):
         sub.add_parser(name)
+    sub.add_parser("audit", help="check every record: orders explained, no look-ahead, costs, sleeves, limits")
     args = parser.parse_args(argv)
     if args.command == "run":
         return cmd_run(args)
     if args.command == "status":
         return cmd_status(args)
+    if args.command == "audit":
+        return cmd_audit(args)
     return _control(args)
 
 

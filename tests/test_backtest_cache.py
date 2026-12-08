@@ -59,3 +59,21 @@ def test_a_line_cut_short_by_a_crash_is_skipped_and_pools_are_kept_too(tmp_path)
         f.write('{"key": "pools|solana|Mint2", "at": ')  # the machine stopped mid-write
     assert CachedPools(Pools(), CacheFile(path, clock)).token_pools("Mint1") == [(snap, "pumpswap")]
     assert Pools.calls == 1
+
+
+def test_top_pools_are_kept_per_token(tmp_path):
+    path, clock = tmp_path / "cache.jsonl", Clock(T0)
+    snap = PoolSnapshot(symbol="solana:Amm", provider="geckoterminal", retrieved_at=T0,
+                        pool_created_at=T0 - timedelta(days=1), content_sha256="0" * 64)
+
+    class Pools:
+        asked = []
+
+        def top_pools(self, mints, network="solana"):
+            Pools.asked.append(list(mints))
+            return {m: [(snap, "pumpswap")] if m == "A" else [] for m in mints}
+
+    first = CachedPools(Pools(), CacheFile(path, clock)).top_pools(["A", "B"])
+    again = CachedPools(Pools(), CacheFile(path, clock)).top_pools(["A", "B", "C"])  # after a restart
+    assert first == {"A": [(snap, "pumpswap")], "B": []} and again["A"] == [(snap, "pumpswap")]
+    assert Pools.asked == [["A", "B"], ["C"]]                 # only the new token is asked for

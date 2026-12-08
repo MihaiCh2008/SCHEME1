@@ -40,10 +40,11 @@ from scheme1.contracts import (
 )
 from scheme1.copytrade import CopyMarket, Trader, parse_trade
 from scheme1.data.providers.base import MarketDataProvider, ProviderError
+from scheme1.desk.audit import audit
 from scheme1.desk.desk import CandleInputs, DeskConfig, PaperDesk
 from scheme1.desk.store import DeskStore
 from scheme1.safety.checks import static_token_checks
-from scheme1.safety.pools import GeckoTerminalPools
+from scheme1.safety.pools import MULTI_MAX, GeckoTerminalPools
 from scheme1.safety.solana import SolanaRpc
 
 SOL_USDC_POOL = "solana:Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE"  # SOL/USDC, ~$17M liquidity (2026-11-17)
@@ -147,13 +148,25 @@ def collect_market(rpc: SolanaRpc, gecko: GeckoTerminalPools, provider: MarketDa
                 over = min(over, later[0] + 10 * MINUTE)
             last_needed[tr.mint] = max(last_needed.get(tr.mint, over), over)
     log(f"  {len(buys)} tokens bought big enough to copy; looking up their pools and prices")
+    tops: dict[str, list] = {}
+    if hasattr(gecko, "top_pools"):  # up to 30 tokens a request; tokens it lists no usable pool for are asked alone
+        mints = list(buys)
+        for i in range(0, len(mints), MULTI_MAX):
+            try:
+                tops.update(gecko.top_pools(mints[i:i + MULTI_MAX]))
+            except ProviderError as err:
+                data.notes.append(f"top pools of {len(mints[i:i + MULTI_MAX])} tokens: {err.reason}")
+    alone = 0
     for n, (mint, times) in enumerate(buys.items(), 1):
-        try:
-            pools = gecko.token_pools(mint)
-        except ProviderError as err:
-            data.notes.append(f"{mint[:6]}…: no pools ({err.reason})")
-            continue
-        symbol = _pick_pool(pools, times[0])
+        symbol = _pick_pool(tops.get(mint, []), times[0])
+        if symbol is None:
+            alone += 1
+            try:
+                pools = gecko.token_pools(mint)
+            except ProviderError as err:
+                data.notes.append(f"{mint[:6]}…: no pools ({err.reason})")
+                continue
+            symbol = _pick_pool(pools, times[0])
         if symbol is None:
             data.notes.append(f"{mint[:6]}…: no pool existed at the first buy")
             continue
@@ -173,7 +186,7 @@ def collect_market(rpc: SolanaRpc, gecko: GeckoTerminalPools, provider: MarketDa
         data.safety[mint] = SafetyReport(symbol=symbol, checked_at=end, safety_config_version="backtest-static",
                                          checks=checks, tradable=all(c.status is SafetyStatus.PASS for c in checks))
         if n % 10 == 0:
-            log(f"  {n}/{len(buys)} tokens done")
+            log(f"  {n}/{len(buys)} tokens done ({alone} pool lookups one by one)")
     data.sol_usd = fetch_history(provider, SOL_USDC_POOL, Interval.M1, start - 5 * MINUTE, end)
     data.rpc_calls = calls
     return data
@@ -329,5 +342,6 @@ def replay(data: CopyData, config: DeskConfig, mode: str) -> CopyRun:
         row["pnl"] += t.pnl
     skips = Counter(_skip_reason(reason)
                     for r in desk.store.records("copy_decision") if r["action"] == "skipped" for reason in r["reasons"])
+    run.audit_findings = desk.check() + audit(desk.store, config).findings
     desk.store.close()
     return CopyRun(run=run, by_trader=dict(by_trader), followed_buys=followed, skips=skips, closed_at_data_end=ended)

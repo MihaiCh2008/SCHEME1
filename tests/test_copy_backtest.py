@@ -78,6 +78,7 @@ def test_late_copy_pays_the_price_a_minute_later_and_follows_the_traders_sell():
     assert lt.opened_at == T0 + timedelta(seconds=70) and it.opened_at == T0 + timedelta(seconds=10)
     assert it.pnl > lt.pnl                                    # the minute's delay costs money in a run-up
     assert late.by_trader["trader4"]["trades"] == 1 and late.followed_buys["trader4"] == 1
+    assert late.run.audit_findings == [] and instant.run.audit_findings == []
     assert summarize(late.run).closed_trades == 1
 
 
@@ -133,3 +134,44 @@ def test_the_traders_own_results_count_only_tokens_bought_and_sold_in_the_period
     own = traders_own_results(data(trades, [0.0001] * 6))["trader4"]
     assert own.tokens == 1 and own.wins == 1 and own.still_held == 1
     assert own.spent_usd == 100 and own.profit_usd == 60 and own.return_pct == 60.0   # SOL at 100 USD
+
+
+def test_pools_come_from_the_top_pools_list_and_the_rest_are_looked_up_one_by_one():
+    from scheme1.backtest.copyreplay import collect_market
+    from scheme1.contracts import CandleBatch, DataKind, Provenance
+    from scheme1.data.providers.base import FetchResult, ProviderError
+
+    curve = "solana:Curve111111111111111111111111111111111"
+    other = "Other111111111111111111111111111111111pump"
+
+    def snap(symbol):
+        return PoolSnapshot(symbol=symbol, provider="geckoterminal", retrieved_at=T0,
+                            pool_created_at=T0 - timedelta(days=1), content_sha256="0" * 64)
+
+    class Gecko:
+        alone = []
+
+        def top_pools(self, mints, network="solana"):
+            return {m: [(snap(POOL), "pumpswap")] if m == MINT else [] for m in mints}
+
+        def token_pools(self, mint, network="solana"):
+            Gecko.alone.append(mint)
+            return [(snap(curve), "pump-fun")]
+
+    class Candles:
+        name = "fake"
+
+        def fetch_candles(self, symbol, interval, *, limit=300, end=None):
+            prov = Provenance(provider="fake", kind=DataKind.FIXTURE, retrieved_at=T0, content_sha256="0" * 64)
+            batch = CandleBatch(symbol=symbol, interval=interval, provenance=prov,
+                                candles=minutes([0.001] * 10, symbol=symbol).candles)
+            return FetchResult(batch=batch, raw=b"[]")
+
+    class Rpc:
+        def token_info(self, mint, with_holders=False):
+            raise ProviderError("rpc", "offline", "test")
+
+    trades = [trade(Side.BUY, 0), trade(Side.BUY, 1, sig="b2").model_copy(update={"mint": other})]
+    d = collect_market(Rpc(), Gecko(), Candles(), trades, T0, T0 + 10 * M, DeskConfig(), log=lambda *_: None)
+    assert d.pools == {MINT: POOL, other: curve} and Gecko.alone == [other]
+    assert not d.safety[MINT].tradable                          # no mint data: unverified, so not copied
