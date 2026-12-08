@@ -1,6 +1,6 @@
 # Project Status
 
-_Last updated: 2026-12-08 (Stage 8: backtesting done)_
+_Last updated: 2026-12-08 (after Stage 8: proposals 1–3; Stage 9 started)_
 
 | # | Stage | Status |
 | --- | --- | --- |
@@ -13,8 +13,8 @@ _Last updated: 2026-12-08 (Stage 8: backtesting done)_
 | 6 | Decision and risk engines | **Done**: [docs/STAGE6_DECISION_RISK.md](docs/STAGE6_DECISION_RISK.md); code in `src/scheme1/decision/` and `src/scheme1/risk/`. Quick-trade strategy with take profit, stop loss and time limit (D15); trailing stop checked inside each candle (D16, D17). Safety review 2026-11-17: exits no longer blocked by bad data |
 | 7 | Paper execution and accounting | **Done**: [docs/STAGE7_PAPER.md](docs/STAGE7_PAPER.md); code in `src/scheme1/broker/`, `src/scheme1/accounting/`, `src/scheme1/desk/`. Paper broker, ledger, desk states, hash-chained audit log, 5% daily loss limit (D18, D19). Run it with `python -m scheme1.desk.cli run --pool <address>` |
 | 7b | Two sleeves and copy trading | **Done**: [docs/STAGE7B_COPY.md](docs/STAGE7B_COPY.md); code in `src/scheme1/copytrade/` and the desk. Money split 50/50 between the bot and copying the user's 4 traders (D22, D23). Run with `python -m scheme1.desk.cli run --traders copy_traders.txt --pool <address>` |
-| 8 | Backtesting | **Done**: [docs/STAGE8_BACKTEST.md](docs/STAGE8_BACKTEST.md); code in `src/scheme1/backtest/`. **Bot:** on 60 days of 14 pools it lost about its trading costs (−0.94% a trade, 324 trades) and hit the 20% drawdown stop; its score doesn't predict the price, and no tested rule change helps. Holder rule b beats c; the jump limit makes no difference. **Copy:** one minute late, −15% in 7 days (100 trades); the traders lost money themselves that week. A daily-loss-limit bug was found and fixed. No strategy rule changed |
-| 9 | End-to-end proof | Not started |
+| 8 | Backtesting | **Done**: [docs/STAGE8_BACKTEST.md](docs/STAGE8_BACKTEST.md); code in `src/scheme1/backtest/`. **Bot:** on 60 days of 14 pools it lost about its trading costs (−0.94% a trade, 324 trades) and hit the 20% drawdown stop; its score doesn't predict the price, and no tested rule change helps. Holder rule b beats c; the jump limit makes no difference. **Copy:** one minute late, −15% in 7 days (100 trades); the traders lost money themselves that week. A daily-loss-limit bug was found and fixed. **After it (user's OK):** copy stops sell everything at once (D24); 11 new bot signal ideas tested, none passed (8d); a 30-day copy test is running |
+| 9 | End-to-end proof | **Started**: [docs/STAGE9_E2E.md](docs/STAGE9_E2E.md). Built: `audit` (every record checked: orders explained, no look-ahead, exact costs, one sleeve per token, limits) and `replay-check` (recorded inputs replayed through a fresh desk give the same records). Scripts in `scripts/`. The live run starts when the 30-day copy test's downloads end |
 | 10 | Performance and reliability | Not started |
 | 11 | Frontend | Not started (old JS prototype in `prototype/` uses synthetic data and is not part of this system) |
 | 12 | Acceptance and documentation | Not started |
@@ -27,7 +27,7 @@ Command (from the repo root, inside `.venv`):
 python -m pytest
 ```
 
-Result on 2026-12-08, Python 3.13.18: **294 passed, 0 failed, 0 skipped** (23 contract, 44 data-pipeline, 12 feature, 15 safety, 26 on-chain, 14 agent, 35 decision and risk, 18 protective-exit, 9 ledger, 17 broker, 9 audit-store, 13 desk, 3 desk-command, 14 copy-reading, 18 copy-desk, 9 backtest, 7 copy-backtest, 5 study, 3 download-cache tests). No test uses the network.
+Result on 2026-12-08, Python 3.13.18: **309 passed, 0 failed, 0 skipped** (23 contract, 44 data-pipeline, 12 feature, 16 safety, 26 on-chain, 14 agent, 35 decision and risk, 18 protective-exit, 9 ledger, 17 broker, 9 audit-store, 13 desk, 4 desk-command, 14 copy-reading, 19 copy-desk, 10 backtest, 9 copy-backtest, 5 study, 4 download-cache, 4 record-check, 4 replay tests). No test uses the network.
 
 Live check on 2026-10-12 from the cloud session: `python -m scheme1.data.cli --pool 5zpyutJu9ee6jFymDGoK7F6S5Kczqtc9FomP3ueKuyA9` ingested 299 closed 5m candles and 999 closed 1m candles of BONK/SOL, status ok, no gaps.
 
@@ -78,10 +78,11 @@ Option **b** (D21): known exchange wallets are left out of the holder check. Liv
 
 ## Next stage
 
-Stage 8 found that, with the rules as they are, neither sleeve makes money: the bot's signals don't beat their ~1% trading cost, and copying the 4 traders one minute late lost 15% in a week. **Nothing was changed.** Proposals waiting for the user's OK (each becomes a DECISIONS entry):
-1. Keep both sleeves on paper. Don't tune the bot further with this signal; a new signal idea comes first.
-2. Copy stops without the 5% volume limit (copy buys and trader sells already have none): the copy loss halved in the research run.
-3. Test the traders over more weeks (a 30-day copy test needs about 4 hours of downloads).
-4. **Stage 9: end-to-end proof.** Run the paper desk live for some days and check every record.
+Done after Stage 8 (2026-12-08, the user said "do 1 2 and 3, then start stage 9"):
+1. **Copy stops sell everything at once** (D24, `copy-1.1.0`): no more waiting for 5% of a quiet minute's trading.
+2. **30-day copy test: running.** 4,398 trades of the 4 traders from 8 Nov to 8 Dec, 1,128 coins; the price downloads take several hours (GeckoTerminal allows about 4 requests a minute here). Results go into docs/STAGE8_BACKTEST.md.
+3. **New bot signal: none passed** (docs/STAGE8_BACKTEST.md, 8d). 11 ideas, fixed before the test; none made money after costs. The bot keeps `quick-1.2.0`.
+
+**Stage 9 (end-to-end proof), started:** the record check (`audit`) and the replay check (`replay-check`) are built and tested. Next: start the live paper run with `scripts/stage9_watchdog.sh` and `scripts/stage9_checks.sh` once the copy test's downloads end, run it for some days with at least one restart, and record the checks here.
 
 Later, optional: Stage 5 phase 2 (an LLM agent behind the same contract). Needs a provider decision first.
