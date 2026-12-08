@@ -140,6 +140,29 @@ The user asked for a new signal after 8c. To avoid fooling ourselves, the ideas 
 - **The rule:** the idea that makes the most after costs per trade on TRAIN (with at least 30 trades) is the only candidate. It passes only if, on TEST, it also makes money after costs per trade, with at least 30 trades and on at least half of the pools that traded. Only then is it run through the real desk on both halves, and it becomes the bot's strategy only if that holds too (a DECISIONS entry).
 - Script: kept outside the repository with the data (D11); its results are copied here.
 
+**Result (run 2026-12-08 on the plan above, unchanged):**
+
+| Idea | TRAIN trades | TRAIN after costs (95% range) | TEST trades | TEST after costs (95% range) | TEST before costs |
+| --- | --- | --- | --- | --- | --- |
+| A dip 4% in 1 hour | 145 | −1.00% (−1.31% to −0.70%) | 237 | −0.63% (−0.88% to −0.38%) | +0.37% |
+| A dip 7% in 1 hour | 22 (too few) | −0.94% | 43 | −0.29% (−0.78% to +0.20%) | +0.71% |
+| A dip 10% in 1 hour | 5 (too few) | −1.74% | 29 (too few) | +0.06% | +1.06% |
+| B dip 4% + volume | 82 | −1.04% (−1.39% to −0.70%) | 102 | −0.52% (−0.83% to −0.21%) | +0.48% |
+| B dip 7% + volume | 18 (too few) | −0.46% | 31 | −0.11% (−0.62% to +0.39%) | +0.89% |
+| C breakout, volume ×1.5 | 459 | −1.02% (−1.14% to −0.89%) | 472 | −1.12% (−1.25% to −0.98%) | −0.12% |
+| C breakout, volume ×3 | 46 | −1.35% (−1.78% to −0.93%) | 47 | −1.00% (−1.56% to −0.44%) | −0.01% |
+| D spike ×5 and +1% | 254 | −1.27% (−1.46% to −1.07%) | 286 | −1.22% (−1.41% to −1.03%) | −0.23% |
+| D spike ×10 and +1% | 126 | −1.21% (−1.47% to −0.95%) | 118 | −0.98% (−1.35% to −0.62%) | +0.01% |
+| **E uptrend + RSI ≤ 35** | 180 | **−0.95%** (−1.12% to −0.78%) | 230 | **−1.03%** (−1.19% to −0.86%) | −0.03% |
+| E uptrend + RSI ≤ 25 | 7 (too few) | −0.73% | 22 (too few) | −0.49% | +0.51% |
+| Baseline: a buy every hour | 3,392 | −1.10% (−1.14% to −1.06%) | 3,973 | −1.05% (−1.09% to −1.01%) | −0.06% |
+
+What it means:
+- **No idea made money after costs in the first 30 days.** By the rule, the candidate is the least bad one with 30+ trades: E (uptrend + RSI ≤ 35, −0.95% a trade). On TEST it lost −1.03% a trade, so **it fails. The bot keeps its current rules.**
+- Before costs almost every idea is close to zero, like the bot's own signal in 8c and the baseline that buys every hour (−0.1%). A round trip costs about 1%, and on these coins the moves inside 2 hours are too small to pay for it.
+- **Worth watching, not proven:** buying after a big fall (A and B with 7% or 10%) was the least bad, and in the last 30 days it made +0.7% to +1.1% a trade before costs. But in the first 30 days the same ideas had only 5 to 22 trades and lost, and picking them now would be choosing by the TEST result. A new test on other days (and more coins) would have to confirm it first.
+- The simulation agrees with the real desk: its baseline and its ideas lose about 1.0% to 1.1% a trade, like the desk's variants in 8c.
+
 ## 3. Limits of these tests
 
 - **Survivors only:** the 14 bot pools are big coins that still exist today. Coins that died in these 60 days are missing, which makes the bot look better, not worse.
@@ -159,9 +182,10 @@ The user asked for a new signal after 8c. To avoid fooling ourselves, the ideas 
 | Holder rule c instead of b? (D21 reminder) | **No:** c lost twice as fast. Keep b. |
 | Price-jump limit on buys? (D20) | No difference. Keep it off. |
 | Does copying the 4 traders make money? | **Not one minute late:** −15% in 7 days. They lost money themselves that week. |
+| Is there a better signal for the bot? (8d) | **None found:** 11 ideas of 5 kinds, none made money after costs; the pre-chosen one failed on the second half. |
 
-Nothing in the strategy, risk or broker rules was changed by Stage 8. One bug was fixed (the daily loss limit's new day, section 2, 8b). Proposals, each needing the user's OK and a DECISIONS entry:
-1. Keep both sleeves on paper. Don't tune the bot further with this signal; a new signal idea comes first.
-2. Copy stops without the 5% volume limit, like copy buys and trader sells already are: the copy loss halved in the research run.
-3. Test the traders over more weeks before trusting any of them (GeckoTerminal keeps 1-minute candles for 30+ days; a 30-day copy test needs about 4 hours of downloads).
-4. Then Stage 9 (end-to-end proof): run the paper desk live for some days and check every record.
+Stage 8 changed no strategy rule by itself. One bug was fixed (the daily loss limit's new day, section 2, 8b). The proposals after it, and what became of them (2026-12-08, the user said "do 1 2 and 3"):
+1. ~~Copy stops without the 5% volume limit~~ **done** (D24, strategy `copy-1.1.0`).
+2. Test the traders over 30 days: **running** (about 1,900 GeckoTerminal requests at ~4 a minute; the many-tokens lookup saves about 40% of the pool requests).
+3. ~~A new signal for the bot~~ **done, none passed** (8d). The bot keeps `quick-1.2.0`.
+4. Stage 9 (end-to-end proof): **started**, see [STAGE9_E2E.md](STAGE9_E2E.md).
