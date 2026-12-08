@@ -65,6 +65,13 @@ def test_history_is_read_in_pages_back_to_the_start_and_gaps_are_found():
     assert h.has_issue(T0 + 1690 * STEP, T0 + 1700 * STEP) and not h.has_issue(T0, T0 + 1699 * STEP)
 
 
+def test_a_pool_younger_than_the_period_is_read_in_one_request():
+    candles = walk(300)                                 # the pool started after the period's start
+    provider = PagedProvider(candles)
+    h = fetch_history(provider, SYMBOL, Interval.M5, T0 - 10 * 1000 * STEP, candles[-1].close_time)
+    assert len(provider.calls) == 1 and len(h.candles) == 300   # a short page: nothing older to ask for
+
+
 # ------------------------------------------------------------------ replay
 
 def test_replay_uses_the_real_desk_and_is_repeatable():

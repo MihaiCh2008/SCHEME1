@@ -93,19 +93,30 @@ def test_trailing_stop_on_the_tokens_candles_and_reasons_for_skipped_buys():
 
 
 def test_a_position_still_held_when_the_price_data_ends_is_sold_at_the_last_price():
+    prices = [0.001, 0.001, 0.0011, 0.0011, 0.0011]
+    d = data([trade(Side.BUY, 0)], prices)
+    h = d.prices[MINT]
+    quiet = tuple(c if i < 3 else c.model_copy(update={"volume": D(0)}) for i, c in enumerate(h.candles))
+    d.prices[MINT] = History(h.symbol, h.interval, quiet, (), 0)  # nobody trades the coin after minute 2
+    cr = replay(d, DeskConfig(), "late")
+    t, = cr.run.trades
+    assert cr.closed_at_data_end == 1 and t.closed_at == quiet[-1].close_time
+    assert t.exit_reasons == ["time_limit"] and t.pnl > 0 and cr.run.in_market[-1] is False
+
+
+def test_a_copy_stop_sells_everything_in_a_thin_minute():  # D24
     prices = [0.001, 0.001, 0.0007, 0.0006, 0.0006]           # the stop (-20%) is hit in minute 2
     d = data([trade(Side.BUY, 0)], prices)
     h = d.prices[MINT]
     thin = tuple(c if i < 2 else c.model_copy(update={"volume": D(1)}) for i, c in enumerate(h.candles))
-    d.prices[MINT] = History(h.symbol, h.interval, thin, (), 0)  # 5% of 1 USD a minute: the stop can't sell
-    capped = replay(d, DeskConfig(), "late")
-    t, = capped.run.trades
-    assert capped.closed_at_data_end == 1 and t.closed_at == thin[-1].close_time
-    assert t.exit_reasons == ["stop_loss"] and capped.run.in_market[-1] is False
-    no_cap = DeskConfig(copy=replace(CopyConfig(), broker=replace(CopyConfig().broker, participation_pct=None)))
-    free = replay(d, no_cap, "late")
-    f, = free.run.trades
-    assert free.closed_at_data_end == 0 and f.closed_at == thin[2].close_time and f.pnl > t.pnl
+    d.prices[MINT] = History(h.symbol, h.interval, thin, (), 0)  # 1 USD traded a minute
+    now = replay(d, DeskConfig(), "late")
+    t, = now.run.trades
+    assert now.closed_at_data_end == 0 and t.closed_at == thin[2].close_time and t.exit_reasons == ["stop_loss"]
+    capped = DeskConfig(copy=replace(CopyConfig(), broker=replace(CopyConfig().broker, participation_pct=D(5))))
+    before = replay(d, capped, "late")                        # the old rule: 5% of the minute's volume
+    b, = before.run.trades
+    assert before.closed_at_data_end == 1 and b.closed_at == thin[-1].close_time and t.pnl > b.pnl
 
 
 def test_skip_reasons_keep_the_failed_risk_checks():

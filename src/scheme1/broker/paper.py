@@ -19,8 +19,8 @@
 
 Every fill pays the taker fee. All fills on a symbol in one candle together use at most
 ``participation_pct`` of the candle's USD volume; a candle without volume fills nothing. Whatever an exit
-couldn't sell rests and fills at the next candles' opens. ``participation_pct=None`` removes the cap (research
-only: on a pool, a small order can trade more than the minute's volume, at a worse price).
+couldn't sell rests and fills at the next candles' opens. ``participation_pct=None`` removes the cap: the copy
+sleeve uses it (D24), since a pool takes a small order even in a minute with little trading, at a worse price.
 
 Protective and time-limit exits are run by the broker itself, not by ``decide()``: they were planned when
 the entry was approved, they only reduce risk, and they must work even when the data is degraded.
@@ -30,8 +30,8 @@ the entry was approved, they only reduce risk, and they must work even when the 
 
 **Immediate fills (copy trades).** ``fill_now`` and ``exit_now`` fill at a price observed at decision time
 (the pool's current price when a followed trader's trade is seen), plus slippage and the fee, without
-waiting for a candle. A real bot would swap at that moment too. There is no volume cap on them: copy
-trades are small next to the pool.
+waiting for a candle. A real bot would swap at that moment too. There is no volume cap on them, nor on the
+copy sleeve's candle fills (D24): copy trades are small next to the pool.
 """
 
 from __future__ import annotations

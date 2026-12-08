@@ -16,6 +16,7 @@ The user asked for two strategies with separate money (DECISIONS.md D22, D23):
 | Entry | FOMO signal at a 5-minute close, filled at the next open | right away, at the current pool price |
 | Exits | take profit +5%, trailing stop (−3%, then 2% under the high), 2 h, score ≤ 0 | the copied trader sells; trailing stop (−20%, then 25% under the high); 24 h; no take profit |
 | Costs per fill | fee 0.25% + slippage 0.25% | fee 1% + slippage 1% (pump.fun's fee is about 1%) |
+| Fill size on a candle | at most 5% of its USD volume (D19) | the whole position (D24) |
 | Daily loss limit | 5% of its equity | 5% of its equity |
 | Max positions | gross exposure ≤ 50% | 5 |
 
@@ -86,7 +87,7 @@ New tests (266 in total, no network):
 ## 7. Known limits
 
 - The desk sees a trade up to about a minute late (polling). On pump.fun the price may already have moved a lot; the fill uses the price at that moment, so this delay is in the results.
-- Immediate fills have no volume cap: copy trades are small (about $25) next to the pools ($5k+).
+- Copy fills have no volume cap, neither immediate fills nor fills on candles (D24, since 2026-12-08): copy trades are small (about $25) next to the pools ($5k+). A quiet minute could otherwise block a stop.
 - When the trader sells only part, we sell everything.
 - If the working state is lost, a copy position's protective exits are rebuilt, but it no longer knows which trader it copied (so the trader's sell is not followed for it).
 - **Fixed during the live check:** a live decision made long after its candle closed (the desk started mid-period: decision at 21:23 for a candle that closed at 21:20) could fill at the open of 21:20, a price from before the decision. Now a decision fills at the next open only when it is made within 60 seconds of the close (`DeskConfig.fill_grace`); otherwise at the first open after the decision. Backtests are unchanged (decisions there are made exactly at the close).

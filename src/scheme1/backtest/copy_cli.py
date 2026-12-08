@@ -4,8 +4,8 @@
 
 Downloads the traders' trades (Helius) and the prices of the tokens they bought (GeckoTerminal), keeps
 them in memory only (D11), replays them through the desk "1 minute late" (like live) and "instant" (at
-the trader's own price), prints a report and writes the details to ``--out``. Also shown: a research run
-whose sells are not limited by the candle's trading volume, and how the traders did on their own.
+the trader's own price), prints a report and writes the details to ``--out``. Also shown: how the traders did
+on their own, at their own prices.
 
 A long run can be made safe against a restart: ``--save-trades FILE`` first, then ``--load-trades FILE
 --cache FILE2``. Started again with the same files, it reads what it already downloaded from FILE2
@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import argparse
 import json
-from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -73,10 +72,6 @@ def main(argv: list[str] | None = None) -> int:
     data = collect(SolanaRpc(), pools, provider, traders, start, end, config, log=log, trades=loaded)
 
     runs = {mode: replay(data, config, mode) for mode in ("late", "instant")}
-    # research: sells not limited to 5% of a candle's volume (a pool takes a small sell at a worse price)
-    no_cap = replace(config, copy=replace(config.copy, broker=replace(config.copy.broker, participation_pct=None)))
-    runs["late, no volume cap"] = replay(data, no_cap, "late")
-    runs["late, no volume cap"].run.label = "copy, 1 min late, no volume cap"
     lines = ["", "Results (the copy sleeve: half of 1000 USD):"]
     for mode, cr in runs.items():
         lines.append("  " + metrics_line(cr.run.label, summarize(cr.run)))
@@ -92,7 +87,7 @@ def main(argv: list[str] | None = None) -> int:
         ret = f"{o.return_pct:+.1f}%" if o.return_pct is not None else "-"
         lines.append(f"  {trader:10s} tokens {o.tokens:4d}, won {o.wins:4d}, spent {o.spent_usd:10.2f} USD, "
                      f"profit {o.profit_usd:+10.2f} USD ({ret}), still held {o.still_held}")
-    for mode, cr in list(runs.items())[:2]:
+    for mode, cr in runs.items():
         lines += ["", f"Per trader ({cr.run.label}):"]
         for trader in sorted(cr.followed_buys):
             row = cr.by_trader.get(trader, {"trades": 0, "wins": 0, "pnl": 0})

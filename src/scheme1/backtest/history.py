@@ -50,8 +50,8 @@ def fetch_history(provider: MarketDataProvider, symbol: str, interval: Interval,
             by_time.setdefault(c.open_time, c)
         issues |= {i.open_time for i in result.report.issues if i.open_time is not None}
         oldest = min(c.open_time for c in batch.candles)
-        if oldest <= start or oldest >= cursor:
-            break
+        if oldest <= start or oldest >= cursor or len(batch.candles) < MAX_LIMIT:
+            break  # reached the start, no progress, or a short page: the pool has no older candles
         cursor = oldest
     candles = sorted((c for t, c in by_time.items() if t >= start and c.close_time <= end), key=lambda c: c.open_time)
     for a, b in zip(candles, candles[1:]):  # pages can also miss candles between them

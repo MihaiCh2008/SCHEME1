@@ -170,19 +170,28 @@ def test_the_daily_loss_limit_starts_again_on_a_new_day_without_any_candle():
     assert step.action == "bought", step.reasons
 
 
-def test_closing_a_position_whose_exit_waits_for_trading():
+def test_a_copy_stop_sells_everything_even_in_a_quiet_minute():  # D24
     desk, step = bought_desk()
-    held = step.fills[0].quantity
-    thin = minute(1, "0.001", lo="0.0007", cl="0.0007", vol="1")  # stop hit, but 5% of 1 USD sells almost nothing
-    result, = feed(desk, thin)
-    assert desk.broker.pending_exit(POOL) and desk.ledgers["copy"].quantity(POOL) == held - result.fills[0].quantity
+    bought = step.fills[0]
+    result, = feed(desk, minute(1, "0.001", lo="0.0007", cl="0.0007", vol="1"))   # 1 USD traded in the minute
+    sell, = result.fills
+    assert sell.quantity == bought.quantity and sell.reference_price == bought.price * D("0.8")
+    assert desk.ledgers["copy"].quantity(POOL) == 0 and desk.broker.guard(POOL) is None
+
+
+def test_closing_a_position_whose_exit_waits_for_a_trade():
+    desk, _ = bought_desk()
+    at = NOW + timedelta(seconds=30)
+    assert desk.on_trader_trade(trade(Side.SELL, sig="y", at=at), at).action == "selling"   # no price to sell at
+    result, = feed(desk, minute(2, "0.0011", vol="0"))       # nobody traded in the minute: nothing fills
+    assert result.fills == [] and desk.broker.pending_exit(POOL)
     later = NOW + timedelta(minutes=10)
-    fills = desk.close_position(POOL, D("0.0006"), later, "price data ended")
-    assert fills[0].price == D("0.0006") * D("0.99") and desk.ledgers["copy"].quantity(POOL) == 0
+    fills = desk.close_position(POOL, D("0.0011"), later, "price data ended")
+    assert fills[0].price == D("0.0011") * D("0.99") and desk.ledgers["copy"].quantity(POOL) == 0
     assert not desk.broker.pending_exit(POOL) and desk.copy_symbols() == [] and desk.check() == []
     trip, = desk.status()["sleeves"]["copy"]["trades"]
-    assert trip.exit_reasons == ["stop_loss"] and trip.closed_at == later
-    assert desk.close_position(POOL, D("0.0006"), later, "again") == []
+    assert trip.exit_reasons == ["trader_exit"] and trip.closed_at == later
+    assert desk.close_position(POOL, D("0.0011"), later, "again") == []
 
 
 # ------------------------------------------------------------------- sleeves

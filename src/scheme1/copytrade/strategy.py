@@ -20,7 +20,7 @@ from scheme1.safety.checks import COPY_SAFETY, SafetyConfig, evaluate
 from scheme1.safety.pools import DexScreenerPools, GeckoTerminalPools
 from scheme1.safety.solana import SolanaRpc
 
-COPY_STRATEGY_VERSION = "copy-1.0.0"
+COPY_STRATEGY_VERSION = "copy-1.1.0"  # 1.1.0: sells not limited by the candle's volume (D24)
 
 
 @dataclass(frozen=True)
@@ -34,8 +34,10 @@ class CopyConfig:
     # (the trader's sell is the planned exit), and a 24-hour limit in case the trader never sells.
     exits: ExitPlan = field(default_factory=lambda: ExitPlan(stop_loss_pct=Decimal(20), take_profit_pct=None,
                                                             trail_pct=Decimal(25), max_hold=timedelta(hours=24)))
-    # pump.fun's fee is about 1% a trade; thin pools move more on each fill than big ones
-    broker: BrokerConfig = field(default_factory=lambda: BrokerConfig(fee_pct=Decimal(1), slippage_pct=Decimal(1)))
+    # pump.fun's fee is about 1% a trade; thin pools move more on each fill than big ones. No cap on the share of
+    # a candle's volume (D24): a pool takes a small sell even in a quiet minute, so a stop must not wait for trades.
+    broker: BrokerConfig = field(default_factory=lambda: BrokerConfig(fee_pct=Decimal(1), slippage_pct=Decimal(1),
+                                                                      participation_pct=None))
     risk: RiskConfig = field(default_factory=lambda: RiskConfig(fee_pct=Decimal(1), slippage_buffer_pct=Decimal(2),
                                                                 max_data_age=timedelta(minutes=2)))
     safety: SafetyConfig = COPY_SAFETY

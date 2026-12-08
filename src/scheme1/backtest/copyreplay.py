@@ -17,9 +17,9 @@ and 1% fee, the trailing stop and the 24-hour limit on 1-minute candles, the tra
 
 **When a token's price data ends** (we download it until the trader's sell + 10 minutes, or the 24-hour
 limit) and the sleeve still holds some of it, the rest is sold at the last price, with the usual slippage
-and fee. This happens when an exit waits for a candle with enough trading (every fill uses at most 5% of a
-candle's volume, D19) or for the next candle with any trade. Without it, such a position would stay open
-for the rest of the test and take one of the 5 places. ``CopyRun.closed_at_data_end`` counts them.
+and fee. This happens when an exit waits for the next candle with any trade (a coin nobody trades any
+more). Without it, such a position would stay open for the rest of the test and take one of the 5 places.
+``CopyRun.closed_at_data_end`` counts them.
 
 Not known for the past, so not checked: the token's liquidity and its holders when the trade happened.
 """
