@@ -39,3 +39,9 @@ The inputs hold GeckoTerminal data, so they are deleted after 24 hours (D11). Th
 - **Copy sleeve:** the 4 traders in `copy_traders.txt`, read every minute (Helius); copy rules D23, D24.
 - Started after the 30-day copy test's downloads end: both use GeckoTerminal's small limit (about 4 requests a minute from this machine).
 - `audit` and `verify` run every hour, and `replay-check` at about 20 hours; the results go into the run log.
+
+## 5. Log
+
+| When (UTC) | What | Result |
+| --- | --- | --- |
+| 2026-12-08 20:04–20:25 | **Trial run**, 15 passes: bot on Fartcoin and BOME, copy on the 4 traders | 7 HOLD decisions (Fartcoin score +0.17 to +0.33, BOME −0.22 to −0.37: below the 0.35 bar); the desk turned DEGRADED at 20:20 when Fartcoin's data stopped being fresh (fail closed, as it should); no trader traded in that window. `verify` ok; `audit` ok (16 records); `replay-check`: the same records (9 inputs, 7 decisions). The trial database was deleted afterwards (D11). |
