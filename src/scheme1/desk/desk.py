@@ -150,12 +150,19 @@ class CopyStep:
 
 class PaperDesk:
     def __init__(self, store: DeskStore, config: DeskConfig | None = None,
-                 agents: tuple[Agent, ...] = DEFAULT_AGENTS, now: datetime | None = None):
+                 agents: tuple[Agent, ...] = DEFAULT_AGENTS, now: datetime | None = None, record_inputs: bool = False):
+        """``record_inputs`` (Stage 9): keep everything handed to the desk in ``desk_inputs`` (24 hours), so
+        ``scheme1.desk.replay`` can replay it through a fresh desk and compare the records."""
         self.store = store
         self.config = config or DeskConfig()
         self.agents = agents
+        self.record_inputs = record_inputs
         self.broker = PaperBroker(self.config.brokers, self.config.exits)
-        self._load(now or datetime.now(timezone.utc))
+        now = now or datetime.now(timezone.utc)
+        self._load(now)
+        if record_inputs:  # a start or a restart: the replay opens its desk again at the same moment
+            with self.store.transaction():
+                self.store.append_input("open", now, {})
 
     # ----------------------------------------------------------------- state
 
@@ -315,6 +322,10 @@ class PaperDesk:
 
     # -------------------------------------------------------------- recording
 
+    def _input(self, kind: str, at: datetime, payload: dict[str, Any]) -> None:
+        if self.record_inputs:
+            self.store.append_input(kind, at, payload)
+
     def _event(self, name: str, at: datetime, detail: str) -> None:
         self.store.append("desk_event", new_id("ev"), at, {"event": name, "detail": detail,
                                                            "state": self.state.value})
@@ -370,6 +381,7 @@ class PaperDesk:
             return res
 
         with self.store.transaction():
+            self._input("candle", now, candle_inputs_json(inp))
             if inp.watched:
                 before = self.state
                 self._set_degraded(sym, inp.validation.status is not DataStatus.OK)
@@ -523,6 +535,9 @@ class PaperDesk:
         come from the live loop, which looks them up on the network."""
         step = CopyStep(trade=trade)
         with self.store.transaction():
+            self._input("trade", now, {"trade": trade.model_dump(mode="json"), "market": copy_market_json(market),
+                                       "market_note": market_note,
+                                       "exit_price": None if exit_price is None else str(exit_price)})
             self.trader_names[trade.wallet] = trade.trader
             self.store.append("trader_trade", trade.signature, now, trade, symbol=market.symbol if market else None)
             # A new UTC day restarts the daily loss limit (D18), also when no candle or fill came since midnight:
@@ -650,6 +665,7 @@ class PaperDesk:
         orders: list[Order] = []
         fills: list[Fill] = []
         with self.store.transaction():
+            self._input("close", now, {"symbol": symbol, "price": str(price), "why": why})
             waiting = [o for o in self.broker.open_orders(symbol) if o.side is Side.SELL]
             reason = waiting[0].reason if waiting else OrderReason.TIME_LIMIT
             canceled = self.broker.cancel(now, why, symbol=symbol)
@@ -729,6 +745,7 @@ class PaperDesk:
     def note_data(self, symbol: str, status: DataStatus, now: datetime, detail: str = "") -> None:
         """Record a data problem when no new candle arrived (for example the provider failed)."""
         with self.store.transaction():
+            self._input("data", now, {"symbol": symbol, "status": status.value, "detail": detail})
             before = self.state
             self._set_degraded(symbol, status is not DataStatus.OK)
             self._change_state(before, now, f"data for {symbol} is {status.value}" + (f": {detail}" if detail else ""))
@@ -736,6 +753,7 @@ class PaperDesk:
 
     def pause(self, reason: str, now: datetime) -> None:
         with self.store.transaction():
+            self._input("pause", now, {"reason": reason})
             self.flags["paused"] = reason or "paused by the operator"
             self._record(self.broker.cancel(now, "desk paused: no new entries", side=Side.BUY), [])
             self._event("paused", now, self.flags["paused"])
@@ -744,6 +762,7 @@ class PaperDesk:
     def resume(self, now: datetime) -> None:
         """Clear a pause. The drawdown peaks restart from current equity, so it doesn't pause again at once."""
         with self.store.transaction():
+            self._input("resume", now, {})
             self.flags["paused"] = None
             self.equity["peak"] = str(sum((Decimal(e["last"]) for e in self.equity["sleeves"].values()), ZERO))
             for e in self.equity["sleeves"].values():
@@ -753,6 +772,7 @@ class PaperDesk:
 
     def kill(self, reason: str, now: datetime) -> None:
         with self.store.transaction():
+            self._input("kill", now, {"reason": reason})
             self._emergency(reason or "kill switch", now, [])
             self._save_state()
 
@@ -762,6 +782,7 @@ class PaperDesk:
         if problems:
             return problems
         with self.store.transaction():
+            self._input("reset", now, {})
             self.flags["emergency"] = None
             self._event("reset", now, "audit log and books checked")
             self._save_state()
@@ -826,3 +847,30 @@ class PaperDesk:
             "positions": sleeves["bot"]["positions"],
             "day_start": Decimal(self.equity["sleeves"]["bot"]["day_start"]),
         }
+
+
+def candle_inputs_json(inp: CandleInputs) -> dict[str, Any]:
+    return {"candle": inp.candle.model_dump(mode="json"), "validation": inp.validation.model_dump(mode="json"),
+            "safety": inp.safety.model_dump(mode="json") if inp.safety else None,
+            "features": inp.features.model_dump(mode="json") if inp.features else None, "watched": inp.watched}
+
+
+def candle_inputs_from(d: dict[str, Any]) -> CandleInputs:
+    return CandleInputs(candle=Candle.model_validate(d["candle"]), validation=ValidationReport.model_validate(d["validation"]),
+                        safety=SafetyReport.model_validate(d["safety"]) if d["safety"] else None,
+                        features=FeatureSnapshot.model_validate(d["features"]) if d["features"] else None,
+                        watched=d["watched"])
+
+
+def copy_market_json(m: CopyMarket | None) -> dict[str, Any] | None:
+    if m is None:
+        return None
+    return {"symbol": m.symbol, "safety": m.safety.model_dump(mode="json"), "price_usd": str(m.price_usd),
+            "priced_at": m.priced_at.isoformat()}
+
+
+def copy_market_from(d: dict[str, Any] | None) -> CopyMarket | None:
+    if d is None:
+        return None
+    return CopyMarket(symbol=d["symbol"], safety=SafetyReport.model_validate(d["safety"]), price_usd=Decimal(d["price_usd"]),
+                      priced_at=datetime.fromisoformat(d["priced_at"]))

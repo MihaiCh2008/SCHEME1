@@ -3,6 +3,7 @@
     python -m scheme1.desk.cli run [--pool <pool address> ...] [--traders copy_traders.txt] [--steps N]
     python -m scheme1.desk.cli status
     python -m scheme1.desk.cli pause --reason "..." | resume | kill --reason "..." | reset | verify | audit
+    python -m scheme1.desk.cli replay-check
 
 ``run`` has two parts (D23):
 - **Bot pools** (``--pool``): after each 5-minute candle closes, fetch candles, check token safety and run
@@ -15,7 +16,9 @@ Ctrl+C stops it safely: every step is saved whole or not at all.
 
 ``verify`` checks the audit log's hash chain and the books. ``audit`` (Stage 9) also checks every record:
 each order explained by a decision or a trader's trade and an approved risk verdict, no look-ahead, exact
-costs, one sleeve per token, and the order limits (``scheme1.desk.audit``).
+costs, one sleeve per token, and the order limits (``scheme1.desk.audit``). ``run`` and the operator commands
+record the desk's inputs for 24 hours (D11); ``replay-check`` replays them through a fresh desk and compares
+every decision, order and fill (``scheme1.desk.replay``): live and backtest are the same code.
 
 All GeckoTerminal requests share one paced client (8 a minute). Everything is stored in ``--db``
 (default desk.db): candles (24 hours), the audit log and the desk state.
@@ -168,7 +171,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     if not symbols and not traders:
         print("nothing to do: give --pool and/or --traders")
         return 2
-    desk = PaperDesk(DeskStore(args.db), DeskConfig(initial_cash=Decimal(args.cash)))
+    desk = PaperDesk(DeskStore(args.db), DeskConfig(initial_cash=Decimal(args.cash)), record_inputs=True)
     candles = CandleStore(args.db)
     client = geckoterminal_client()
     provider, gecko, dex, rpc = GeckoTerminalProvider(client), GeckoTerminalPools(client), DexScreenerPools(), SolanaRpc()
@@ -214,14 +217,15 @@ def cmd_run(args: argparse.Namespace) -> int:
     return 0
 
 
-def _existing_desk(db: str) -> PaperDesk | None:
-    """Open a desk that ``run`` already created; never create one here (that would fix the start cash)."""
+def _existing_desk(db: str, record: bool = False) -> PaperDesk | None:
+    """Open a desk that ``run`` already created; never create one here (that would fix the start cash).
+    ``record``: a command that changes the desk is recorded, so ``replay-check`` can replay it."""
     store = DeskStore(db)
     if not store.records("desk_opened"):
         store.close()
         print(f"no paper desk in {db} yet: start one with `run`")
         return None
-    return PaperDesk(store)
+    return PaperDesk(store, record_inputs=record and bool(store.inputs()))
 
 
 def cmd_status(args: argparse.Namespace) -> int:
@@ -282,8 +286,28 @@ def cmd_audit(args: argparse.Namespace) -> int:
     return 0 if not findings else 1
 
 
+def cmd_replay_check(args: argparse.Namespace) -> int:
+    from scheme1.desk.replay import replay_check
+
+    store = DeskStore(args.db)
+    try:
+        diffs, counts = replay_check(store)
+    except ValueError as err:
+        print(f"can't replay: {err}")
+        return 1
+    finally:
+        store.close()
+    print(f"Replayed {sum(v for k, v in counts.items() if k in ('candle', 'trade', 'data', 'close'))} recorded inputs "
+          f"({counts['open']} start(s)) through a fresh desk: {counts['decisions']} decisions, {counts['orders']} "
+          f"orders, {counts['fills']} fills")
+    print("result: " + ("the same records as the live run" if not diffs else f"{len(diffs)} difference(s)"))
+    for d in diffs:
+        print(f"  {d}")
+    return 0 if not diffs else 1
+
+
 def _control(args: argparse.Namespace) -> int:
-    desk = _existing_desk(args.db)
+    desk = _existing_desk(args.db, record=args.command in ("pause", "resume", "kill", "reset"))
     if desk is None:
         return 1
     now = datetime.now(timezone.utc)
@@ -327,6 +351,7 @@ def main(argv: list[str] | None = None) -> int:
     for name in ("resume", "reset", "verify"):
         sub.add_parser(name)
     sub.add_parser("audit", help="check every record: orders explained, no look-ahead, costs, sleeves, limits")
+    sub.add_parser("replay-check", help="replay the recorded inputs through a fresh desk and compare (24 hours)")
     args = parser.parse_args(argv)
     if args.command == "run":
         return cmd_run(args)
@@ -334,6 +359,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_status(args)
     if args.command == "audit":
         return cmd_audit(args)
+    if args.command == "replay-check":
+        return cmd_replay_check(args)
     return _control(args)
 
 

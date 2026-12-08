@@ -8,6 +8,10 @@ Tables
 - ``decision_details``: the full ``Decision`` (feature values, agent evidence), purged after 24 hours.
 - ``desk_state``: what the desk needs to resume after a restart (flags, marks, protective levels, equity
   peaks), overwritten in place.
+- ``desk_inputs`` (Stage 9, only when the desk records them): everything the live loop handed the desk, in
+  order (candles with their checks, traders' trades with the market lookups, restarts, operator commands),
+  so a fresh desk can replay them and must reach the same records. Purged after 24 hours: it holds
+  provider data (D11).
 
 Writes are only allowed inside ``transaction()``, so one desk step is stored completely or not at all.
 
@@ -59,6 +63,13 @@ CREATE TABLE IF NOT EXISTS desk_state (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS desk_inputs (
+    seq INTEGER PRIMARY KEY,
+    at TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    payload TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS desk_inputs_by_time ON desk_inputs(at);
 """
 
 
@@ -176,9 +187,26 @@ class DeskStore:
         return Decision.model_validate_json(row[0]) if row else None
 
     def purge_details(self, now: datetime, max_age: timedelta = DETAILS_RETENTION) -> int:
+        """Delete decision details and recorded inputs older than ``max_age`` (provider data, D11)."""
         self._need_tx()
-        cur = self._db.execute("DELETE FROM decision_details WHERE created_at < ?", ((now - max_age).isoformat(),))
-        return cur.rowcount
+        cutoff = (now - max_age).isoformat()
+        cur = self._db.execute("DELETE FROM decision_details WHERE created_at < ?", (cutoff,))
+        removed = cur.rowcount
+        cur = self._db.execute("DELETE FROM desk_inputs WHERE at < ?", (cutoff,))
+        if cur.rowcount:
+            self.put_state("inputs_purged", True)
+        return removed + cur.rowcount
+
+    # ------------------------------------------------------------ desk inputs
+
+    def append_input(self, kind: str, at: datetime, payload: dict[str, Any]) -> None:
+        self._need_tx()
+        self._db.execute("INSERT INTO desk_inputs (at, kind, payload) VALUES (?,?,?)",
+                         (at.isoformat(), kind, json.dumps(payload, sort_keys=True, default=str)))
+
+    def inputs(self) -> list[tuple[datetime, str, dict[str, Any]]]:
+        rows = self._db.execute("SELECT at, kind, payload FROM desk_inputs ORDER BY seq").fetchall()
+        return [(datetime.fromisoformat(a), k, json.loads(p)) for a, k, p in rows]
 
     # ------------------------------------------------------------ desk state
 

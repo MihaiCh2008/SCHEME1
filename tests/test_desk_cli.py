@@ -54,6 +54,20 @@ def test_status_and_controls_from_the_command_line(tmp_path, capsys):
     assert main(["--db", db, "verify"]) == 0
     capsys.readouterr()
     assert main(["--db", db, "audit"]) == 0 and "result: ok" in capsys.readouterr().out
+    assert main(["--db", db, "replay-check"]) == 1 and "no inputs recorded" in capsys.readouterr().out
+
+
+def test_replay_check_from_the_command_line(tmp_path, capsys):
+    db = str(tmp_path / "desk.db")
+    from test_desk import TRADE, run
+    desk = PaperDesk(DeskStore(db), now=T0, record_inputs=True)
+    run(desk, TRADE)
+    desk.store.close()
+    assert main(["--db", db, "pause", "--reason", "check"]) == 0     # recorded too
+    capsys.readouterr()
+    assert main(["--db", db, "replay-check"]) == 0
+    out = capsys.readouterr().out
+    assert "2 start(s)" in out and "2 fills" in out and "the same records as the live run" in out
 
 
 # ---------------------------------------------------------------- copy loop
