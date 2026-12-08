@@ -14,7 +14,7 @@ _Last updated: 2026-12-08 (after Stage 8: proposals 1–3; Stage 9 started)_
 | 7 | Paper execution and accounting | **Done**: [docs/STAGE7_PAPER.md](docs/STAGE7_PAPER.md); code in `src/scheme1/broker/`, `src/scheme1/accounting/`, `src/scheme1/desk/`. Paper broker, ledger, desk states, hash-chained audit log, 5% daily loss limit (D18, D19). Run it with `python -m scheme1.desk.cli run --pool <address>` |
 | 7b | Two sleeves and copy trading | **Done**: [docs/STAGE7B_COPY.md](docs/STAGE7B_COPY.md); code in `src/scheme1/copytrade/` and the desk. Money split 50/50 between the bot and copying the user's 4 traders (D22, D23). Run with `python -m scheme1.desk.cli run --traders copy_traders.txt --pool <address>` |
 | 8 | Backtesting | **Done**: [docs/STAGE8_BACKTEST.md](docs/STAGE8_BACKTEST.md); code in `src/scheme1/backtest/`. **Bot:** on 60 days of 14 pools it lost about its trading costs (−0.94% a trade, 324 trades) and hit the 20% drawdown stop; its score doesn't predict the price, and no tested rule change helps. Holder rule b beats c; the jump limit makes no difference. **Copy:** one minute late, −15% in 7 days (100 trades); the traders lost money themselves that week. A daily-loss-limit bug was found and fixed. **After it (user's OK):** copy stops sell everything at once (D24); 11 new bot signal ideas tested, none passed (8d); a 30-day copy test is running |
-| 9 | End-to-end proof | **Started**: [docs/STAGE9_E2E.md](docs/STAGE9_E2E.md). Built: `audit` (every record checked: orders explained, no look-ahead, exact costs, one sleeve per token, limits) and `replay-check` (recorded inputs replayed through a fresh desk give the same records). Scripts in `scripts/`. The live run starts when the 30-day copy test's downloads end |
+| 9 | End-to-end proof | **Started**: [docs/STAGE9_E2E.md](docs/STAGE9_E2E.md). Built: `audit` (every record checked: orders explained, no look-ahead, exact costs, one sleeve per token, limits, nothing stuck) and `replay-check` (recorded inputs replayed through a fresh desk give the same records). Scripts in `scripts/`. A 15-minute live trial passed all checks (2026-12-08). The long live run starts when the 30-day copy test's downloads end |
 | 10 | Performance and reliability | Not started |
 | 11 | Frontend | Not started (old JS prototype in `prototype/` uses synthetic data and is not part of this system) |
 | 12 | Acceptance and documentation | Not started |
@@ -27,7 +27,7 @@ Command (from the repo root, inside `.venv`):
 python -m pytest
 ```
 
-Result on 2026-12-08, Python 3.13.18: **309 passed, 0 failed, 0 skipped** (23 contract, 44 data-pipeline, 12 feature, 16 safety, 26 on-chain, 14 agent, 35 decision and risk, 18 protective-exit, 9 ledger, 17 broker, 9 audit-store, 13 desk, 4 desk-command, 14 copy-reading, 19 copy-desk, 10 backtest, 9 copy-backtest, 5 study, 4 download-cache, 4 record-check, 4 replay tests). No test uses the network.
+Result on 2026-12-08, Python 3.13.18: **310 passed, 0 failed, 0 skipped** (23 contract, 44 data-pipeline, 12 feature, 16 safety, 26 on-chain, 14 agent, 35 decision and risk, 18 protective-exit, 9 ledger, 17 broker, 9 audit-store, 13 desk, 4 desk-command, 14 copy-reading, 19 copy-desk, 10 backtest, 9 copy-backtest, 5 study, 4 download-cache, 5 record-check, 4 replay tests). No test uses the network.
 
 Live check on 2026-10-12 from the cloud session: `python -m scheme1.data.cli --pool 5zpyutJu9ee6jFymDGoK7F6S5Kczqtc9FomP3ueKuyA9` ingested 299 closed 5m candles and 999 closed 1m candles of BONK/SOL, status ok, no gaps.
 
