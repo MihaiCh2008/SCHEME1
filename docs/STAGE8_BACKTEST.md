@@ -163,14 +163,59 @@ What it means:
 - **Worth watching, not proven:** buying after a big fall (A and B with 7% or 10%) was the least bad, and in the last 30 days it made +0.7% to +1.1% a trade before costs. But in the first 30 days the same ideas had only 5 to 22 trades and lost, and picking them now would be choosing by the TEST result. A new test on other days (and more coins) would have to confirm it first.
 - The simulation agrees with the real desk: its baseline and its ideas lose about 1.0% to 1.1% a trade, like the desk's variants in 8c.
 
+### 8e. Copying the four traders for 30 days
+
+Run on 2026-12-08 and 09: 8 Nov 19:00 → 8 Dec 19:00 UTC. The 4 wallets made 4,398 trades; 1,128 coins were bought big enough to copy. Prices: 1-minute candles from GeckoTerminal, the pools found with the many-coins lookup (30 coins a request) and 581 coins one by one; about 9 hours at about 4 requests a minute, through two machine restarts (the download cache kept everything, D11: deleted after the run). 67 coins had no pool or no candles. Mint settings: 1,061 Helius requests. Rules: D23 with D24 (copy stops sell everything). Details: `backtest_results/copy_backtest_20261208_1900_30d.json` (git-ignored).
+
+**A gap found and fixed first.** 3 copy positions never closed: their coin got no more candles (nobody traded it), so the 24-hour limit never acted. The live desk had the same gap: a dead coin would keep one of the 5 copy places for ever. Now a copy still held 5 minutes after its limit is sold at the current price, live and here (section 1, strategy `copy-1.1.1`). The numbers below are after the fix; before it they were almost the same (−1.6% instead of −1.8%).
+
+| Run | Trades | Won | Return in 30 days | Average trade (95% range) | Before costs | Max drawdown |
+| --- | --- | --- | --- | --- | --- | --- |
+| **1 minute late (like live)** | 273 | 19.8% | **−1.8%** | +0.45% (−5.9% to +6.8%) | +51.8% | 20.6% |
+| Instant, at the trader's own price (not reachable) | 568 | 66.0% | millions of % (compounding) | +52% (+31% to +74%) | | 19.4% |
+
+| 1 minute late, week by week | Trades | Won | Result |
+| --- | --- | --- | --- |
+| 1: 8–15 Nov | 135 | 30 | +1 USD |
+| 2: 15–22 Nov | 116 | 23 | +48 USD (the sleeve's top: +19% on 21 Nov) |
+| 3: 22–29 Nov | 22 | 1 | −58 USD; 20% below the top, so the drawdown stop: no buy after 24 Nov |
+| 4 and the rest: 29 Nov–8 Dec | 0 | | stopped (722 buys refused) |
+
+| Trader | Buys seen | Copied 1 minute late (closed) | Won | Our profit | The trader on their own: coins bought and sold in the 30 days |
+| --- | --- | --- | --- | --- | --- |
+| trader1 | 1,021 | 121 | 36 | +39 USD | 522 coins, 183 won, **−19.3%** (−57,432 USD on 297,534) |
+| trader2 | 68 | 5 | 0 | −17 USD | 13 coins, 7 won, +2.0% (+2,672 USD on 136,306) |
+| trader3 | 714 | 136 | 15 | −27 USD | 514 coins, 308 won, **−6.1%** (−12,287 USD on 200,120) |
+| trader4 | 101 | 11 | 3 | −4 USD | 42 coins, 10 won, **−20.2%** (−1,854 USD on 9,169) |
+
+| The first minute: price 1 minute after the trader's buy, vs what they paid | Instant copies | Instant: average trade |
+| --- | --- | --- |
+| 25% or more higher | 216 of 525 (41%) | +126% |
+| less than 25% higher | 309 | +2.2% (49% won) |
+| less than 10% higher | 219 | −1.1% (45% won) |
+| **The same 252 buys, copied both ways** | instant: +39.8% a trade, 73% won | **1 minute late: +1.0% a trade, 20% won** |
+
+What it means:
+- **Copying one minute late about breaks even, and that is not an edge.** −1.8% in 30 days, 273 trades, 1 in 5 won. The 95% range of the average trade (−5.9% to +6.8%) includes zero. (The 7-day run in 8b lost 15%; it was before D24, in a different week.)
+- **A few lucky trades carry it.** The best trade made +161 USD (+748%: a coin that ran up 8 times). The best 5 trades made +305 USD; the other 268 lost 314 USD. Without the best trade alone: −34%.
+- **Up, then down hard:** +19% by 21 Nov, then 20% lost from the top in 3 days. The drawdown stop then refused every buy (722) until the end, so the second half has only 13 trades: first half +0.9% (260 trades), second half too few to judge.
+- **The costs decide it.** Before costs the copies made +52%; the assumed costs (1% fee and 1% slippage on each side, about 4% a round trip) took about 54%. Each 1 point less per round trip would add about 13% to these 30 days. Real costs can only be known from real trades (out of scope, D9); 4% is a careful guess.
+- **The traders themselves lost money** on the coins they bought and sold in these 30 days, at their own prices and with no delay: trader1 −19%, trader3 −6%, trader4 −20%; trader2 +2% on 13 coins.
+- **The profit is in the first minute, and we can't get it.** One minute after a trader's buy the price was already 17% higher than what they paid (median). The instant copies made their money on the buys where the price ran up inside that minute (+126% a trade); on the others they made about +2%. Copying within seconds would need paid, low-latency data and is the sniping D15 rejected.
+- trader1 is the only trader with a positive copy result (+39 USD on 121 trades), but one trade (+161 USD) makes all of it: no proof.
+- Buys not copied (1 minute late): 722 drawdown stop, 374 order limits (20 a day, 15 minutes per coin), 304 no price history (GeckoTerminal has no pool or candles), 99 daily loss limit (and 35 daily loss and order limits), 44 already holding the coin, 41 failed mint checks, 32 too small.
+- Exits: 147 stops, 120 trader sells, 6 time limits (all 6 at the 24-hour limit with no new candle). Average hold 53 minutes; in the market 68% of the time; fees 134 USD.
+- Records check (Stage 9) on both runs: ok, every order explained, no look-ahead, costs exact.
+
 ## 3. Limits of these tests
 
 - **Survivors only:** the 14 bot pools are big coins that still exist today. Coins that died in these 60 days are missing, which makes the bot look better, not worse.
 - **Safety from today:** there is no history of liquidity, holders or mint settings. The bot test uses today's report (or assumes safe), the copy test today's mint settings only.
 - **Assumed costs:** 0.25% fee and 0.25% slippage a side for the bot, 1% and 1% for copies. Real slippage in thin pools can be higher.
 - **Candles, not single trades:** 5-minute candles for the bot, 1-minute for copies. Inside a candle the order of high and low is unknown, so a stop is assumed first (the worse case). Nothing faster than a minute can be measured.
-- **One market period:** 60 days in which all 14 coins fell 34% to 59%, and one week of copy trades. A rising market may give other numbers.
-- **Small copy sample:** 100 copies in all, 4 to 50 per trader. The ranges are wide.
+- **One market period:** 60 days in which all 14 coins fell 34% to 59%, and 7 and 30 days of copy trades. A rising market may give other numbers.
+- **Copy samples:** 100 copies in 7 days, 273 in 30 days (the 30-day run stopped buying after 16 days at the drawdown limit). The ranges are still wide, and a few big winners move the result a lot.
+- **Copy costs are a guess** (1% fee and 1% slippage a side). They take about as much as the copies make before costs, so the copy result depends on them.
 - **The 8c variants turn off the drawdown stop and the daily limit,** so they trade more than the real desk would.
 
 ## 4. Summary and what's next
@@ -181,11 +226,11 @@ What it means:
 | Does its score predict the price? | **No.** Higher scores came before slightly lower returns. |
 | Holder rule c instead of b? (D21 reminder) | **No:** c lost twice as fast. Keep b. |
 | Price-jump limit on buys? (D20) | No difference. Keep it off. |
-| Does copying the 4 traders make money? | **Not one minute late:** −15% in 7 days. They lost money themselves that week. |
+| Does copying the 4 traders make money? | **Not one minute late:** −15% in 7 days (8b); about break-even in 30 days (−1.8%, 273 trades, 8e), carried by a few big winners, then stopped by the drawdown limit after 16 days. The traders lost money themselves in both periods. The profit is in the first minute after their buy, which a copier can't get. |
 | Is there a better signal for the bot? (8d) | **None found:** 11 ideas of 5 kinds, none made money after costs; the pre-chosen one failed on the second half. |
 
 Stage 8 changed no strategy rule by itself. One bug was fixed (the daily loss limit's new day, section 2, 8b). The proposals after it, and what became of them (2026-12-08, the user said "do 1 2 and 3"):
 1. ~~Copy stops without the 5% volume limit~~ **done** (D24, strategy `copy-1.1.0`).
-2. Test the traders over 30 days: **running** (about 1,900 GeckoTerminal requests at ~4 a minute; the many-tokens lookup saves about 40% of the pool requests).
+2. ~~Test the traders over 30 days~~ **done** (8e): about break-even one minute late (−1.8%), no proven edge. It also found a gap in the live desk, now fixed (`copy-1.1.1`).
 3. ~~A new signal for the bot~~ **done, none passed** (8d). The bot keeps `quick-1.2.0`.
 4. Stage 9 (end-to-end proof): **started**, see [STAGE9_E2E.md](STAGE9_E2E.md).
