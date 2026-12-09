@@ -227,6 +227,38 @@ def test_a_copied_token_that_moves_to_a_new_pool_is_followed_there():
     assert diffs == [] and counts["move"] == 1
 
 
+def test_candles_a_late_provider_sends_at_once_are_all_run():
+    """GeckoTerminal ran up to 50 minutes late on 2026-12-09. When it catches up, its newest 15 candles leave a
+    hole after the desk's last candle: the desk asks again for every minute since, so a stop isn't skipped."""
+    from scheme1.desk.replay import replay_check
+    desk = PaperDesk(DeskStore(), now=NOW, record_inputs=True)
+    candles = [minute(i, "0.001") for i in range(0, 40)]
+    candles[20] = minute(20, "0.001", lo="0.0007")                     # a dip through the stop, 20% under the buy
+    provider = PoolCandles({POOL: candles})
+    watcher, store = FakeWatcher([trade()]), CandleStore()
+
+    def step(at, provider_until):                                       # the provider may lag behind the clock
+        provider.now = provider_until
+        return copy_step(desk, watcher, store, provider, lambda mint: (market(), ""), lambda s: None, at)
+
+    assert step(NOW, NOW)[0][0].action == "bought"
+    late = NOW + timedelta(minutes=2, seconds=30)
+    assert len(step(late, late)[1]) == 3                                # minutes 0-2
+    assert step(NOW + timedelta(minutes=30), late)[1] == []             # the provider is stuck: nothing new
+    provider.asked.clear()
+    caught_up = NOW + timedelta(minutes=40, seconds=30)
+    _, steps, _ = step(caught_up, caught_up)                            # then it sends minutes 25-39 at once
+    assert provider.asked == [(POOL, 15), (POOL, 40)]                   # asked again for every minute since 3
+    assert [s.candle_open_time for s in steps] == [c.open_time for c in candles[3:]]
+    trip, = desk.status()["sleeves"]["copy"]["trades"]
+    assert trip.exit_reasons == ["stop_loss"] and trip.closed_at == candles[20].close_time
+    assert desk.check() == [] and replay_check(desk.store)[0] == []
+    provider.asked.clear()
+    step(caught_up + timedelta(minutes=1), caught_up + timedelta(minutes=1))
+    assert provider.asked == []                                         # sold: nothing to watch any more
+
+
+
 def test_the_pool_lookup_follows_a_full_bonding_curve_once_per_coin_every_10_minutes():
     from types import SimpleNamespace
     from scheme1.data.providers.base import ProviderError

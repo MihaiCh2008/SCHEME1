@@ -49,6 +49,7 @@ from scheme1.features.from_store import snapshot_at
 
 _EPS = timedelta(microseconds=1)
 MINUTE = timedelta(minutes=1)
+COPY_CANDLES = 15  # 1-minute candles asked for each minute; more only to fill a hole (``copy_step``)
 MOVE_CHECK_AFTER = timedelta(minutes=3)  # a copy position's pool without a candle this long: did its token move?
 MOVE_CHECK_EVERY = timedelta(minutes=10)  # one look per token at most this often (GeckoTerminal's small budget)
 CURVE_DEX = "pump-fun"  # GeckoTerminal's name for pump.fun bonding curves
@@ -91,7 +92,9 @@ def copy_step(desk: PaperDesk, watcher: TraderWatcher | None, candles: CandleSto
     instead of ``pool``, and why (None: it didn't move, or it wasn't looked up now). A copy position whose
     pool brought no candle for ``MOVE_CHECK_AFTER`` asks it: a token that moved (a pump.fun coin leaves its
     bonding curve for a DEX pool when the curve is full) is followed there (``PaperDesk.move_market``), and
-    the candles missed since the last one run first, so the trailing stop sees what happened in the new pool."""
+    the candles missed since the last one run first, so the trailing stop sees what happened in the new pool.
+    When the newest ``COPY_CANDLES`` candles don't reach back to the desk's last one (GeckoTerminal ran late
+    and caught up, or the desk was stopped), it asks again for every minute since, so no candle is skipped."""
     copies: list[CopyStep] = []
     steps: list[StepResult] = []
     notes: list[str] = []
@@ -112,7 +115,7 @@ def copy_step(desk: PaperDesk, watcher: TraderWatcher | None, candles: CandleSto
         desk.save_cursors(polled.cursors, {t.wallet: t.name for t in getattr(watcher, "traders", [])})
     for sym in desk.copy_symbols():
         market = desk.market_of(sym)
-        fetched = ingest(provider, candles, market, Interval.M1, now, limit=15)
+        fetched = ingest(provider, candles, market, Interval.M1, now, limit=COPY_CANDLES)
         if fetched.report.status is DataStatus.UNAVAILABLE:
             notes.append(f"{_short(sym)}: no candles ({fetched.error})")
             continue
@@ -121,6 +124,13 @@ def copy_step(desk: PaperDesk, watcher: TraderWatcher | None, candles: CandleSto
         start = (datetime.fromisoformat(last) + MINUTE if last
                  else guard.opened_at.replace(second=0, microsecond=0) if guard else now - 2 * MINUTE)
         new = candles.clean_candles(market, Interval.M1, start=start, end=now - MINUTE + _EPS)
+        held_from = max(start, guard.opened_at.replace(second=0, microsecond=0)) if guard else start
+        if new and new[0].open_time > held_from:  # a hole: only the newest candles came (late data, a restart)
+            again = ingest(provider, candles, market, Interval.M1, now,
+                           limit=min(MAX_LIMIT, int((now - held_from) / MINUTE) + 2))
+            if again.report.status is not DataStatus.UNAVAILABLE:
+                fetched = again
+                new = candles.clean_candles(market, Interval.M1, start=start, end=now - MINUTE + _EPS)
         mint = desk.copy_mints.get(sym)
         if not new and market_now is not None and mint is not None and now - start >= MOVE_CHECK_AFTER:
             pool, why = market_now(mint, market)
