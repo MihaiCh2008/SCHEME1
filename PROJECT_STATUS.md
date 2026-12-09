@@ -1,6 +1,6 @@
 # Project Status
 
-_Last updated: 2026-12-09 (Stage 9: long run going, all checks ok; copies now follow a pump.fun coin to its new pool)_
+_Last updated: 2026-12-09 (Stage 9: long run going, all checks ok; a copy-price problem found, proposal waiting for the user)_
 
 | # | Stage | Status |
 | --- | --- | --- |
@@ -85,6 +85,8 @@ Done after Stage 8 (2026-12-08, the user said "do 1 2 and 3, then start stage 9"
 
 **Stage 9 (end-to-end proof), running:** the record check (`audit`) and the replay check (`replay-check`) are built and tested. The live paper run started on 2026-12-09 at 05:14 UTC (`scripts/stage9_watchdog.sh`, checked every hour by `scripts/stage9_checks.sh`). Next: keep it running for some days through restarts, record the hourly checks in docs/STAGE9_E2E.md section 5, then close Stage 9.
 
-**For the user to decide (not changed):** a copy-buy age limit. After the desk was off (a machine restart), it copies a trader's missed buy at the price at restart, however old the buy is (D23 assumes about a minute of delay). The 30-day test shows how much a minute already costs.
+**For the user to decide (not changed):**
+1. A copy-buy age limit. After the desk was off (a machine restart), it copies a trader's missed buy at the price at restart, however old the buy is (D23 assumes about a minute of delay). The 30-day test shows how much a minute already costs.
+2. **How live copies are priced** (found in Stage 9). A copy is filled right away at GeckoTerminal's price (D23), and for a coin only minutes old that price can be a minute behind the chain: one copy was priced 3 times too high and showed −51% where the trader lost 3% (STAGE9_E2E.md, 15:54). Proposal: price each copy like the copy backtest, at the close of the 1-minute candle after the trader's trade, read once that minute's data is complete (about 2 minutes after the trade; copies waiting for their price are saved, so a restart doesn't lose them). Live copies would then follow the same model as the 30-day test.
 
 Later, optional: Stage 5 phase 2 (an LLM agent behind the same contract). Needs a provider decision first.
