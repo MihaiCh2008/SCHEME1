@@ -31,6 +31,7 @@ The user asked for two strategies with separate money (DECISIONS.md D22, D23):
 
 - Every minute: `getSignaturesForAddress` for each wallet since the last one seen, then `getTransaction` for each new one (version 1 transactions exist since 2026, so the code asks for them). About **300,000 Helius credits a month** for 4 traders (1 credit per call; the free plan has 1 million).
 - **Only trades the trader signed.** Busy wallets get a lot of spam: in the live check, 40 of trader 1's last 40 transactions were other people's.
+- **Flooded wallets** (since 2026-12-09): trader1's wallet gets about **1,600 failed transactions a minute** from other people's bots (500 in 18 seconds, all failed). Reading the newest 300 signatures a minute, as before, never reached its own trades. Now, when 100 or more transactions mention a wallet since the last one read, the poll reads only the **successful** ones from that point on (Helius `getTransactionsForAddress`, 10 credits per 100). Nothing is skipped: what doesn't fit in one poll (300) is read the next minute. Cost for trader1: about 11 credits a minute, ~16,000 a day.
 - A trade = exactly one token up and SOL/USDC/USDT down (BUY), or the reverse (SELL). A stablecoin wins over SOL, because every transaction also costs a little SOL in fees (trader 3 trades in USDC). Amounts are exact.
 - The first read of a wallet only remembers "now": trades from before the desk started are never copied.
 - Each wallet's position is saved (`trader_cursors`), so a restart continues where it stopped.
@@ -69,7 +70,7 @@ New tests (266 in total, no network):
 
 | File | Tests | What |
 | --- | --- | --- |
-| `test_copytrade_watch.py` | 14 | pump.fun buy in SOL, sell paid in wrapped SOL, USDC buy (fee isn't the payment), not signed, failed, transfers, two tokens; first poll marks "now", spam paging and the cap, a transaction not ready yet, one broken wallet, the trader file |
+| `test_copytrade_watch.py` | 15 | pump.fun buy in SOL, sell paid in wrapped SOL, USDC buy (fee isn't the payment), not signed, failed, transfers, two tokens; first poll marks "now", a flooded wallet read through its successful transactions only (and the rest next minute), a transaction not ready yet, one broken wallet, the trader file |
 | `test_copytrade_desk.py` | 15 | copy buy with the copy sleeve's costs; every reason to skip; one token per sleeve; 5 positions max; the copied trader's sell; another trader's sell is ignored; sell without a price; trailing stop on 1-minute candles (the buy's own minute ignored); 24 h limit; sleeves after a restart; the bot skips a copy-held token; rebalancing and its replay; weights |
 | `test_desk_cli.py` | +1 | the copy loop: no lookups for a skipped buy, cursors saved, candles of the position, sell |
 | `test_ledger.py` | +1 | capital moves keep the books balanced and replay exactly |

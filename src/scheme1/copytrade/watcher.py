@@ -5,12 +5,16 @@ Each poll asks the RPC node for the transactions that mention each wallet since 
 
 - The first poll of a wallet only remembers where "now" is: trades from before the desk started are
   never copied.
-- Busy wallets get a lot of spam, so a poll pages through at most ``max_per_poll`` transactions; if
-  there were more, the oldest are skipped and a note says so.
+- **Busy wallets:** when 100 or more transactions mention a wallet since the cursor, the poll reads only
+  the successful ones, from the cursor's slot on (Helius ``getTransactionsForAddress``). trader1's wallet
+  gets about 1,600 failed transactions a minute from other people's bots (2026-12-09); reading the newest
+  300 signatures, as before, saw none of its trades. At most ``busy_pages`` × 100 a poll; the rest are read
+  on the next poll, as the cursor only moves past what was read.
 - If the node can't return a transaction yet, the cursor stops before it, so it's read on the next poll.
 - A failing wallet doesn't stop the others; its cursor stays where it was.
 
-Cost: 1 credit per page of signatures plus 1 per transaction read (Helius free plan: 1M credits/month).
+Cost (Helius free plan: 1M credits/month): 1 credit per page of signatures and 1 per transaction read; a
+busy wallet 10 credits per page of successful transactions (trader1: about 11 credits a minute, ~16,000 a day).
 """
 
 from __future__ import annotations
@@ -64,10 +68,11 @@ class PollResult:
 
 
 class TraderWatcher:
-    def __init__(self, rpc: SolanaRpc, traders: list[Trader], max_per_poll: int = 300):
+    def __init__(self, rpc: SolanaRpc, traders: list[Trader], busy_pages: int = 3):
         self.rpc = rpc
         self.traders = traders
-        self.max_per_poll = max_per_poll
+        self.busy_pages = busy_pages
+        self._cursor_slot: dict[str, tuple[str, int]] = {}  # wallet -> (cursor, its slot): saves a lookup
 
     def poll(self, cursors: dict[str, str]) -> PollResult:
         result = PollResult(cursors=dict(cursors))
@@ -84,17 +89,13 @@ class TraderWatcher:
         result.reads += 1
         if cursor is None:
             if page:
-                result.cursors[t.wallet] = page[0]["signature"]
+                self._move(t, result, page[0]["signature"], page[0].get("slot"))
             result.notes.append(f"{t.name}: watching from now on")
             return
-        newest_first = list(page)
-        while len(page) == 100 and len(newest_first) < self.max_per_poll:
-            page = self.rpc.signatures(t.wallet, until=cursor, before=newest_first[-1]["signature"], limit=100)
-            result.reads += 1
-            newest_first += page
         if len(page) == 100:
-            result.notes.append(f"{t.name}: more than {self.max_per_poll} new transactions; the oldest were skipped")
-        for entry in reversed(newest_first[: self.max_per_poll]):
+            self._poll_busy(t, cursor, page, result)
+            return
+        for entry in reversed(page):
             if entry.get("err") is None:
                 tx = self.rpc.transaction(entry["signature"])
                 result.reads += 1
@@ -104,4 +105,44 @@ class TraderWatcher:
                 trade = parse_trade(tx, t.wallet, t.name)
                 if trade is not None:
                     result.trades.append(trade)
-            result.cursors[t.wallet] = entry["signature"]
+            self._move(t, result, entry["signature"], entry.get("slot"))
+
+    def _poll_busy(self, t: Trader, cursor: str, newest: list[dict], result: PollResult) -> None:
+        """100 or more transactions mention the wallet since ``cursor``: read only the successful ones, from the
+        cursor's slot on, oldest first."""
+        known = self._cursor_slot.get(t.wallet)
+        if known is not None and known[0] == cursor:
+            slot = known[1]
+        else:  # a cursor saved by an earlier run: find its slot (failed transactions can be read too)
+            tx = self.rpc.transaction(cursor)
+            result.reads += 1
+            if tx is None:
+                slot = newest[-1]["slot"]
+                result.notes.append(f"{t.name}: the last transaction read can't be found; reading from 100 "
+                                    "transactions ago, some trades may be missed")
+            else:
+                slot = tx["slot"]
+        page = None
+        for n in range(self.busy_pages):
+            txs, page = self.rpc.transactions_from_slot(t.wallet, slot, page)
+            result.reads += 1
+            more = len(txs) == 100
+            if n == 0:  # leave out what was read before: up to the cursor, or its whole slot if it isn't listed
+                sigs = [x["transaction"]["signatures"][0] for x in txs]
+                txs = txs[sigs.index(cursor) + 1:] if cursor in sigs else [x for x in txs if x["slot"] > slot]
+            for x in txs:
+                trade = parse_trade(x, t.wallet, t.name)
+                if trade is not None:
+                    result.trades.append(trade)
+                self._move(t, result, x["transaction"]["signatures"][0], x["slot"])
+            if not more:
+                return
+        result.notes.append(f"{t.name}: more than {100 * self.busy_pages} successful transactions; "
+                            "reading the rest next minute")
+
+    def _move(self, t: Trader, result: PollResult, signature: str, slot: int | None) -> None:
+        result.cursors[t.wallet] = signature
+        if slot is not None:
+            self._cursor_slot[t.wallet] = (signature, slot)
+        else:
+            self._cursor_slot.pop(t.wallet, None)

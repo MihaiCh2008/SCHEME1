@@ -62,10 +62,12 @@ def test_things_that_are_not_trades(transaction):
 
 
 class FakeRpc:
-    """Signatures newest first, like getSignaturesForAddress; transactions by signature."""
+    """Signatures newest first, like getSignaturesForAddress; transactions by signature; for busy wallets,
+    ``full``: the successful transactions oldest first, like Helius getTransactionsForAddress."""
 
-    def __init__(self, sigs, txs, broken=()):
+    def __init__(self, sigs, txs, broken=(), full=None, slots=None):
         self.sigs, self.txs, self.broken, self.calls = sigs, txs, set(broken), 0
+        self.full, self.slots, self.from_slot = full or {}, slots or {}, []
 
     def signatures(self, address, *, until=None, before=None, limit=100):
         self.calls += 1
@@ -74,11 +76,19 @@ class FakeRpc:
         names = self.sigs.get(address, [])
         stop = names.index(until) if until in names else len(names)
         start = names.index(before) + 1 if before in names else 0
-        return [{"signature": s, "err": {"x": 1} if s.startswith("bad") else None} for s in names[start:stop]][:limit]
+        return [{"signature": s, "slot": self.slots.get(s, 0), "err": {"x": 1} if s.startswith("bad") else None}
+                for s in names[start:stop]][:limit]
 
     def transaction(self, signature):
         self.calls += 1
         return self.txs.get(signature)
+
+    def transactions_from_slot(self, address, slot, page=None):
+        self.calls += 1
+        self.from_slot.append(slot)
+        listed = [x for x in self.full.get(address, []) if x["slot"] >= slot]
+        start = int(page or 0)
+        return listed[start:start + 100], str(start + 100)
 
 
 def buy_tx(sig, wallet=WALLET):
@@ -97,12 +107,37 @@ def test_first_poll_only_marks_now_then_new_trades_are_reported_oldest_first():
     assert [t.signature for t in second.trades] == ["s4"] and second.cursors[WALLET] == "s4"
 
 
-def test_spam_is_paged_and_capped():
-    spam = [f"spam{i}" for i in range(250)]
-    rpc = FakeRpc({WALLET: spam + ["start"]}, {s: tx(-5_000, sig=s, signer=False) for s in spam})
-    result = TraderWatcher(rpc, [Trader("t", WALLET)], max_per_poll=150).poll({WALLET: "start"})
-    assert result.trades == [] and result.cursors[WALLET] == "spam0" and "skipped" in result.notes[0]
-    assert result.reads == 2 + 150   # two pages, then only the newest 150 transactions
+def at_slot(transaction, slot):
+    return {**transaction, "slot": slot}
+
+
+def test_a_wallet_flooded_with_failed_transactions_reads_only_its_successful_ones():
+    # trader1 (2026-12-09): about 1,600 failed transactions a minute from other people's bots, around its trades
+    spam = [f"bad{i}" for i in range(250)]
+    sigs = {WALLET: spam[:120] + ["t2"] + spam[120:] + ["t1", "start", "same", "old"]}
+    full = [at_slot(buy_tx("old"), 990), at_slot(buy_tx("same"), 1000), at_slot(tx(-5_000, sig="start"), 1000),
+            at_slot(buy_tx("t1"), 1003), at_slot(buy_tx("t2"), 1005)]
+    rpc = FakeRpc(sigs, {"start": full[2]}, full={WALLET: full})
+    w = TraderWatcher(rpc, [Trader("t", WALLET)])
+    result = w.poll({WALLET: "start"})
+    assert [t.signature for t in result.trades] == ["t1", "t2"]     # not "same": it came before the cursor
+    assert result.cursors[WALLET] == "t2" and rpc.from_slot == [1000]
+    assert result.reads == 3            # one page of signatures, the cursor's slot, one page of transactions
+    sigs[WALLET] = spam + sigs[WALLET]
+    again = w.poll(result.cursors)
+    assert again.trades == [] and again.reads == 2 and rpc.from_slot[-1] == 1005   # the slot is remembered
+
+
+def test_a_busy_wallet_reads_at_most_a_few_pages_a_poll_and_the_rest_next_time():
+    full = [at_slot(tx(-5_000, sig="start"), 1000)] + [at_slot(tx(-5_000, sig=f"n{i}"), 1001 + i) for i in range(250)]
+    full.append(at_slot(buy_tx("trade"), 2000))
+    rpc = FakeRpc({WALLET: [f"bad{i}" for i in range(100)] + ["start"]}, {"start": full[0]}, full={WALLET: full},
+                  slots={"start": 1000})
+    w = TraderWatcher(rpc, [Trader("t", WALLET)], busy_pages=2)
+    first = w.poll({WALLET: "start"})
+    assert first.trades == [] and first.cursors[WALLET] == "n198" and "rest next minute" in first.notes[0]
+    second = w.poll(first.cursors)
+    assert [t.signature for t in second.trades] == ["trade"] and second.cursors[WALLET] == "trade"
 
 
 def test_a_missing_transaction_is_read_next_time():

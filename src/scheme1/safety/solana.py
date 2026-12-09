@@ -109,10 +109,21 @@ class SolanaRpc:
         """Helius ``getTransactionsForAddress``: up to 100 full, successful transactions that mention ``address``
         with ``start <= blockTime < end``, oldest first, and the token for the next page (or None).
         10 credits per call: far cheaper than one ``getTransaction`` each for busy wallets (backtests)."""
+        return self._transactions(address, {"blockTime": {"gte": int(start.timestamp()), "lt": int(end.timestamp())}},
+                                  page)
+
+    def transactions_from_slot(self, address: str, slot: int,
+                               page: str | None = None) -> tuple[list[dict[str, Any]], str | None]:
+        """Like ``transactions_for``, from ``slot`` on (that slot included). Fewer than 100 means there are no
+        more for now (Helius gives a next-page token even then). The live watcher uses it for wallets that
+        other people's failed transactions flood."""
+        return self._transactions(address, {"slot": {"gte": slot}}, page)
+
+    def _transactions(self, address: str, filters: dict[str, Any],
+                      page: str | None) -> tuple[list[dict[str, Any]], str | None]:
         options: dict[str, Any] = {
             "transactionDetails": "full", "sortOrder": "asc", "limit": 100, "encoding": "jsonParsed",
-            "maxSupportedTransactionVersion": 1,
-            "filters": {"blockTime": {"gte": int(start.timestamp()), "lt": int(end.timestamp())}, "status": "succeeded"}}
+            "maxSupportedTransactionVersion": 1, "filters": {**filters, "status": "succeeded"}}
         if page:
             options["paginationToken"] = page
         result = self._call("getTransactionsForAddress", [address, options])
