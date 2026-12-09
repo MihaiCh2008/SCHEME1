@@ -63,3 +63,23 @@ def test_without_recording_or_after_24_hours_there_is_nothing_to_replay():
     assert desk.store.inputs() == []
     with pytest.raises(ValueError, match="24 hours"):
         replay_check(desk.store)
+
+
+def test_replay_check_on_a_running_desk_compares_one_state(tmp_path):
+    path = tmp_path / "desk.db"
+    live = PaperDesk(DeskStore(path), now=NOW, record_inputs=True)
+    live.on_trader_trade(trade(), NOW, market())
+    checker = DeskStore(path)
+    read_inputs = checker.inputs
+
+    def inputs_then_the_desk_sells():
+        out = read_inputs()
+        if len(live.store.fills()) == 1:  # right after the check read the inputs, the trader sells: so do we
+            later = NOW + timedelta(minutes=7)
+            live.on_trader_trade(trade(Side.SELL, sig="sig9", at=later), later, exit_price=D("0.0013"))
+        return out
+
+    checker.inputs = inputs_then_the_desk_sells
+    diffs, counts = replay_check(checker)
+    assert diffs == [], diffs
+    assert counts["trade"] == 1 and counts["fills"] == 1 and len(live.store.fills()) == 2

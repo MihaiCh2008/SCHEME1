@@ -96,3 +96,21 @@ def test_decision_details_are_purged_after_24_hours():
         assert store.purge_details(decision.created_at + timedelta(hours=23)) == 0
         assert store.purge_details(decision.created_at + timedelta(hours=25)) == 1
     assert store.decision_details(decision.decision_id) is None
+
+
+def test_a_snapshot_sees_one_state_while_another_process_writes(tmp_path):
+    path = tmp_path / "desk.db"
+    writer, reader = DeskStore(path), DeskStore(path)           # the running desk, and a check
+    with writer.transaction():
+        writer.append("fill", "fill_0", T, fill(0), symbol="solana:X")
+    with reader.snapshot():
+        assert len(reader.fills()) == 1
+        with writer.transaction():                              # the desk commits during the check
+            writer.append("fill", "fill_1", T, fill(1), symbol="solana:X")
+        assert len(reader.fills()) == 1                         # still the state of the first read
+        with pytest.raises(RuntimeError, match="snapshot"):
+            with reader.transaction():                          # a check never writes
+                pass
+    assert len(reader.fills()) == 2
+    writer.close()
+    reader.close()

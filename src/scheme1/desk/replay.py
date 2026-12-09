@@ -81,9 +81,12 @@ def _story(store: DeskStore) -> dict[str, list[tuple[Any, ...]]]:
 
 
 def replay_check(store: DeskStore, config: DeskConfig | None = None) -> tuple[list[str], Counter]:
-    """Differences between the live records and the replayed ones (empty: the same), and what was replayed."""
-    fresh, counts = replay(store, config)
-    live, again = _story(store), _story(fresh)
+    """Differences between the live records and the replayed ones (empty: the same), and what was replayed.
+    The desk may still be running: its inputs and records are read from one state of the database."""
+    with store.snapshot():
+        fresh, counts = replay(store, config)
+        live = _story(store)
+    again = _story(fresh)
     diffs = []
     for name, a in live.items():
         b = again[name]

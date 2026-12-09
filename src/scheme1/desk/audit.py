@@ -55,10 +55,13 @@ def _short(order_id: str) -> str:
 def audit(store: DeskStore, config: DeskConfig | None = None, now: datetime | None = None) -> AuditReport:
     config = config or DeskConfig()
     rep = AuditReport()
-    ok, msg = store.verify_chain()
+    with store.snapshot():  # the desk may be running: read one state of its records
+        ok, msg = store.verify_chain()
+        records = store.records()
+        latest = store.orders()
+        fills = store.fills()
     if not ok:
         rep.findings.append(f"audit log: {msg}")
-    records = store.records()
     rep.counts["records"] = len(records)
 
     decisions = {r["decision_id"]: r for r in records if r["_kind"] == "decision"}
@@ -70,8 +73,6 @@ def audit(store: DeskStore, config: DeskConfig | None = None, now: datetime | No
         if r["_kind"] == "order":
             o = Order.model_validate(clean(r))
             first.setdefault(o.order_id, o)
-    latest = store.orders()
-    fills = store.fills()
     for d in decisions.values():
         rep.counts[f"decisions {d['signal']}"] += 1
     for o in latest.values():

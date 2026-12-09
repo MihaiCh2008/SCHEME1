@@ -70,6 +70,22 @@ def test_replay_check_from_the_command_line(tmp_path, capsys):
     assert "2 start(s)" in out and "2 fills" in out and "the same records as the live run" in out
 
 
+def test_status_verify_and_audit_only_look_even_at_a_running_desk(tmp_path, capsys):
+    db = str(tmp_path / "desk.db")
+    from test_desk import TRADE, run
+    desk = PaperDesk(DeskStore(db), now=T0, record_inputs=True)     # still open: the desk is running
+    run(desk, TRADE, stop=65)                                       # holding a position
+    store = desk.store
+    store._db.execute("DELETE FROM desk_state WHERE key = 'guards'")  # its saved protective exits are lost
+    before = (len(store.records()), len(store.inputs()))
+    for command in ("status", "verify", "audit"):
+        assert main(["--db", db, command]) == 1
+        assert "missing from the saved state" in capsys.readouterr().out
+    assert (len(store.records()), len(store.inputs())) == before    # no emergency stop, no repair, no input
+    assert store.get_state("guards") is None and desk.state.value == "normal"
+    store.close()
+
+
 # ---------------------------------------------------------------- copy loop
 
 from datetime import datetime, timezone  # noqa: E402

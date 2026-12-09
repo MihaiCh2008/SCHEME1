@@ -28,9 +28,10 @@ from __future__ import annotations
 
 import argparse
 import time
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Callable
+from typing import Callable, Iterator
 
 from scheme1.contracts import DataStatus, Interval, SafetyReport, Side
 from scheme1.copytrade import CopyMarket, PollResult, TraderWatcher, exit_price, load_traders, resolve_buy
@@ -228,11 +229,28 @@ def _existing_desk(db: str, record: bool = False) -> PaperDesk | None:
     return PaperDesk(store, record_inputs=record and bool(store.inputs()))
 
 
+@contextmanager
+def _desk_view(db: str) -> Iterator[PaperDesk | None]:
+    """A read-only desk on one state of the database, for ``status``, ``verify`` and ``audit``: safe while
+    ``run`` is writing to it (Stage 9 checks a running desk every hour), and it never writes anything itself."""
+    store = DeskStore(db)
+    try:
+        with store.snapshot():
+            if not store.records("desk_opened"):
+                print(f"no paper desk in {db} yet: start one with `run`")
+                yield None
+            else:
+                yield PaperDesk(store, read_only=True)
+    finally:
+        store.close()
+
+
 def cmd_status(args: argparse.Namespace) -> int:
-    desk = _existing_desk(args.db)
-    if desk is None:
-        return 1
-    s = desk.status()
+    with _desk_view(args.db) as desk:
+        if desk is None:
+            return 1
+        s = desk.status()
+        problems = desk.check()
     start = s["initial_cash"]
     change = (s["equity"] / start - 1) * 100
     print(f"Paper desk (simulation only). {ATTRIBUTION}")
@@ -261,20 +279,27 @@ def cmd_status(args: argparse.Namespace) -> int:
                   f"({t.pnl_pct:+.2f}%) {', '.join(t.exit_reasons)}")
     for o in s["open_orders"]:
         print(f"open order: {o.side.value} {o.remaining} {_short(o.symbol)} ({o.reason.value}, {o.sleeve})")
-    problems = desk.check()
     print("\nintegrity: " + ("ok" if not problems else "; ".join(problems)))
-    desk.store.close()
+    return 0 if not problems else 1
+
+
+def cmd_verify(args: argparse.Namespace) -> int:
+    with _desk_view(args.db) as desk:
+        if desk is None:
+            return 1
+        problems = desk.check()
+    print("ok" if not problems else "; ".join(problems))
     return 0 if not problems else 1
 
 
 def cmd_audit(args: argparse.Namespace) -> int:
     from scheme1.desk.audit import audit
 
-    desk = _existing_desk(args.db)
-    if desk is None:
-        return 1
-    rep = audit(desk.store, desk.config, now=datetime.now(timezone.utc))
-    findings = desk.check() + rep.findings
+    with _desk_view(args.db) as desk:
+        if desk is None:
+            return 1
+        rep = audit(desk.store, desk.config, now=datetime.now(timezone.utc))
+        findings = list(dict.fromkeys(desk.check() + rep.findings))
     print(f"Paper desk records (simulation only): {rep.counts['records']} records, {rep.counts['fills']} fills")
     for key in sorted(k for k in rep.counts if k.startswith(("decisions", "orders"))):
         print(f"  {key}: {rep.counts[key]}")
@@ -282,7 +307,6 @@ def cmd_audit(args: argparse.Namespace) -> int:
                         "nothing stuck" if not findings else f"{len(findings)} problem(s)"))
     for f in findings[:50]:
         print(f"  {f}")
-    desk.store.close()
     return 0 if not findings else 1
 
 
@@ -307,7 +331,7 @@ def cmd_replay_check(args: argparse.Namespace) -> int:
 
 
 def _control(args: argparse.Namespace) -> int:
-    desk = _existing_desk(args.db, record=args.command in ("pause", "resume", "kill", "reset"))
+    desk = _existing_desk(args.db, record=True)
     if desk is None:
         return 1
     now = datetime.now(timezone.utc)
@@ -322,11 +346,6 @@ def _control(args: argparse.Namespace) -> int:
         if problems:
             print("still stopped: " + "; ".join(problems))
             return 1
-    elif args.command == "verify":
-        problems = desk.check()
-        print("ok" if not problems else "; ".join(problems))
-        desk.store.close()
-        return 0 if not problems else 1
     print(f"state: {desk.state.value}")
     desk.store.close()
     return 0
@@ -357,6 +376,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_run(args)
     if args.command == "status":
         return cmd_status(args)
+    if args.command == "verify":
+        return cmd_verify(args)
     if args.command == "audit":
         return cmd_audit(args)
     if args.command == "replay-check":

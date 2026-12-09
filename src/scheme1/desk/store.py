@@ -14,6 +14,8 @@ Tables
   provider data (D11).
 
 Writes are only allowed inside ``transaction()``, so one desk step is stored completely or not at all.
+Reads that must agree with each other while another process may be writing (``status``, ``verify``,
+``audit`` and ``replay-check`` on a running desk) go inside ``snapshot()``: they all see one state.
 
 What is kept for good follows docs/STAGE3_DATA.md section 1a, item 8: our own outputs (signals, risk
 verdicts, orders, fills, equity) stay. Values copied from GeckoTerminal (feature values, candle closes used
@@ -98,6 +100,7 @@ class DeskStore:
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.executescript(_SCHEMA)
         self._in_tx = False
+        self._in_snapshot = False
 
     def close(self) -> None:
         self._db.close()
@@ -106,6 +109,8 @@ class DeskStore:
     def transaction(self) -> Iterator[None]:
         if self._in_tx:
             raise RuntimeError("transactions don't nest")
+        if self._in_snapshot:
+            raise RuntimeError("no writes inside a snapshot: it only reads")
         self._db.execute("BEGIN IMMEDIATE")
         self._in_tx = True
         try:
@@ -117,6 +122,23 @@ class DeskStore:
             self._db.execute("COMMIT")
         finally:
             self._in_tx = False
+
+    @contextmanager
+    def snapshot(self) -> Iterator[None]:
+        """All reads inside see one state of the database, even while another process (a running desk)
+        commits: SQLite's write-ahead log keeps a reader's view fixed from its first read until the end. Without
+        it, a check reading orders and then fills could see a fill whose order it didn't read. Inside a
+        transaction or another snapshot the reads already agree, so this adds nothing there."""
+        if self._in_tx or self._in_snapshot:
+            yield
+            return
+        self._db.execute("BEGIN")  # deferred: only reads, never blocks the writer
+        self._in_snapshot = True
+        try:
+            yield
+        finally:
+            self._in_snapshot = False
+            self._db.execute("COMMIT")
 
     def _need_tx(self) -> None:
         if not self._in_tx:

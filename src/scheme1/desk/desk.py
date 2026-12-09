@@ -150,19 +150,28 @@ class CopyStep:
 
 class PaperDesk:
     def __init__(self, store: DeskStore, config: DeskConfig | None = None,
-                 agents: tuple[Agent, ...] = DEFAULT_AGENTS, now: datetime | None = None, record_inputs: bool = False):
+                 agents: tuple[Agent, ...] = DEFAULT_AGENTS, now: datetime | None = None, record_inputs: bool = False,
+                 read_only: bool = False):
         """``record_inputs`` (Stage 9): keep everything handed to the desk in ``desk_inputs`` (24 hours), so
-        ``scheme1.desk.replay`` can replay it through a fresh desk and compare the records."""
+        ``scheme1.desk.replay`` can replay it through a fresh desk and compare the records.
+
+        ``read_only``: only look, never write (``status``, ``verify`` and ``audit``, also while ``run`` is
+        writing to the same database). What a desk repairs or stops for when it opens (lost protective exits,
+        broken records) is reported by ``check()`` instead."""
+        if read_only and record_inputs:
+            raise ValueError("a read-only desk records nothing")
         self.store = store
         self.config = config or DeskConfig()
         self.agents = agents
         self.record_inputs = record_inputs
+        self.read_only = read_only
         self.broker = PaperBroker(self.config.brokers, self.config.exits)
         now = now or datetime.now(timezone.utc)
-        self._load(now)
-        if record_inputs:  # a start or a restart: the replay opens its desk again at the same moment
-            with self.store.transaction():
-                self.store.append_input("open", now, {})
+        with store.snapshot():  # one state of the database, even if another process is writing to it
+            opened, problems, notes = self._load(now)
+        self.load_problems = problems + notes
+        if not read_only:
+            self._open(now, opened, problems, notes)
 
     # ----------------------------------------------------------------- state
 
@@ -194,7 +203,9 @@ class PaperDesk:
         held = set(self.ledgers["copy"].open_symbols())
         return sorted(held | {o.symbol for o in self.broker.open_orders() if o.sleeve == "copy"})
 
-    def _load(self, now: datetime) -> None:
+    def _load(self, now: datetime) -> tuple[bool, list[str], list[str]]:
+        """Read the stored desk (no writes): whether it was opened before, broken records, and positions whose
+        protective exits had to be rebuilt from the entry fill because the saved state lacks them."""
         s = self.store
         chain_ok, chain_msg = s.verify_chain()
         opened = s.records("desk_opened")
@@ -256,15 +267,26 @@ class PaperDesk:
             for sym in self.ledgers[sl].open_symbols():
                 if sym not in guards:  # lost working state: protect the position again from its entry
                     guards[sym] = self._rebuild_guard(sym, sl, fills, orders)
-                    notes.append(f"protective exits for {sym} ({sl}) rebuilt from its entry fill")
+                    notes.append(f"protective exits for {sym} ({sl}) "
+                                 + ("are missing from the saved state" if self.read_only
+                                    else "rebuilt from its entry fill"))
         self.broker.restore([o for o in orders.values() if o.is_open], list(guards.values()))
         self._drop_stale_marks(now)
+        return bool(opened), problems, notes
 
-        if not opened or problems or notes:
-            with s.transaction():
+    def _open(self, now: datetime, opened: bool, problems: list[str], notes: list[str]) -> None:
+        """Write what opening needs, in one transaction: the opening record, the rebuilt protective exits, an
+        emergency stop for broken records, and (when recording) the start itself."""
+        repair = not opened or bool(problems) or bool(notes)
+        if not (repair or self.record_inputs):
+            return
+        s = self.store
+        with s.transaction():
+            if repair:
                 if not opened and not problems:
                     s.append("desk_opened", new_id("desk"), now, {
-                        "initial_cash": str(self.initial_cash), "weights": {k: str(v) for k, v in weights.items()},
+                        "initial_cash": str(self.initial_cash),
+                        "weights": {k: str(v) for k, v in self.weights0.items()},
                         "strategy": self.config.strategy.version, "copy": self.config.copy.version,
                         "risk": self.config.risk.version, "agents": self.config.agents.version})
                 for n in notes:
@@ -272,13 +294,16 @@ class PaperDesk:
                 if problems and not self.flags["emergency"]:
                     self._emergency("; ".join(problems), now, [])
                 self._save_state()
+            if self.record_inputs:  # a start or a restart: the replay opens its desk again at the same moment
+                s.append_input("open", now, {})
 
-    def _books_match(self, snap: dict[str, Any]) -> bool:
+    def _books_match(self, snap: dict[str, Any], ledgers: dict[str, Ledger] | None = None) -> bool:
+        ledgers = ledgers or self.ledgers
         sleeves = snap.get("sleeves")
         if not isinstance(sleeves, dict) or set(sleeves) != set(SLEEVES):
             return False
-        return all(Decimal(sleeves[sl]["cash"]) == self.ledgers[sl].cash
-                   and tuple(Position.model_validate(p) for p in sleeves[sl]["positions"]) == self.ledgers[sl].positions()
+        return all(Decimal(sleeves[sl]["cash"]) == ledgers[sl].cash
+                   and tuple(Position.model_validate(p) for p in sleeves[sl]["positions"]) == ledgers[sl].positions()
                    for sl in SLEEVES)
 
     def _rebuild_guard(self, sym: str, sleeve: str, fills: list[Fill], orders: dict[str, Order]) -> PositionGuard:
@@ -789,7 +814,13 @@ class PaperDesk:
         return []
 
     def check(self) -> list[str]:
-        """Integrity check: the audit log chain, and each sleeve's books rebuilt from its fills and transfers."""
+        """Integrity check: the audit log chain, and each sleeve's books rebuilt from its fills and transfers.
+        A read-only desk also reports what it found when it opened (a writable desk repaired it or stopped)."""
+        with self.store.snapshot():
+            found = self._integrity()
+        return list(dict.fromkeys(self.load_problems + found)) if self.read_only else found
+
+    def _integrity(self) -> list[str]:
         problems = []
         ok, msg = self.store.verify_chain()
         if not ok:
@@ -806,15 +837,18 @@ class PaperDesk:
             else:
                 events[r["from"]].append(-Decimal(r["amount"]))
                 events[r["to"]].append(Decimal(r["amount"]))
+        rebuilt: dict[str, Ledger] = {}
         for sl in SLEEVES:
             try:
-                rebuilt = Ledger.rebuild(self.initial_cash * self.weights0[sl], events[sl])
+                rebuilt[sl] = Ledger.rebuild(self.initial_cash * self.weights0[sl], events[sl])
             except AccountingError as err:
                 return problems + [f"books ({sl}): {err}"]
-            if rebuilt.cash != self.ledgers[sl].cash or rebuilt.positions() != self.ledgers[sl].positions():
+            # a read-only desk's books are a copy from when it opened; the running desk may have traded since
+            if not self.read_only and (rebuilt[sl].cash != self.ledgers[sl].cash
+                                       or rebuilt[sl].positions() != self.ledgers[sl].positions()):
                 problems.append(f"books in memory ({sl}) differ from the fills")
         snaps = self.store.records("snapshot")
-        if snaps and not self._books_match(snaps[-1]):
+        if snaps and not self._books_match(snaps[-1], rebuilt):
             problems.append("books don't match the last stored snapshot")
         return problems
 

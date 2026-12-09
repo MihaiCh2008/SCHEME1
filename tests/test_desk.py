@@ -216,3 +216,39 @@ def test_a_late_live_decision_never_fills_at_an_older_price():
     run(quick, TRADE, stop=63)
     in_time = quick.on_candle(CandleInputs(c, report(), SAFE, feats), now=c.close_time + timedelta(seconds=40))
     assert in_time.orders[0].not_before == c.close_time        # within 60 s: the next open, as before
+
+
+def test_a_read_only_desk_reports_what_it_would_repair_and_writes_nothing(tmp_path):
+    path = tmp_path / "desk.db"
+    desk = PaperDesk(DeskStore(path), now=T0)
+    run(desk, TRADE, stop=65)
+    desk.store._db.execute("DELETE FROM desk_state WHERE key = 'guards'")    # lost working state
+    desk.store.close()
+    store = DeskStore(path)
+    count = len(store.records())
+    view = PaperDesk(store, now=TRADE[64].close_time, read_only=True)        # `status`, `verify`, `audit`
+    problems = view.check()
+    assert any("missing from the saved state" in p for p in problems), problems
+    assert len(store.records()) == count and store.get_state("guards") is None  # nothing repaired, nothing written
+    with pytest.raises(ValueError):
+        PaperDesk(store, read_only=True, record_inputs=True)
+
+
+def test_a_check_while_the_desk_trades_never_sees_half_a_step(tmp_path):
+    from test_copytrade_desk import NOW, market, trade
+
+    path = tmp_path / "desk.db"
+    live = PaperDesk(DeskStore(path), now=NOW)
+    checker = DeskStore(path)
+    read_orders = checker.orders
+
+    def orders_then_the_desk_trades():
+        out = read_orders()
+        if not live.store.fills():  # right after the check read the orders, the desk copies a buy (order + fill)
+            live.on_trader_trade(trade(), NOW, market())
+        return out
+
+    checker.orders = orders_then_the_desk_trades
+    view = PaperDesk(checker, now=NOW, read_only=True)
+    assert live.store.fills() and view.load_problems == []   # not "fill … has no order"
+    assert view.check() == [] and checker.records("desk_event") == []

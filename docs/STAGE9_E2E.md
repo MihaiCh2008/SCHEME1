@@ -26,6 +26,8 @@ _Started 2026-12-08. Simulation only: no wallet, no key, no real orders._
 5. **Limits:** at most 20 new orders per sleeve and UTC day; 15 minutes between orders on one token.
 6. **Nothing stuck** (the command, on a live desk): no exit waiting more than an hour, no position held more than 15 minutes past its time limit.
 
+**The checks only read.** `status`, `verify`, `audit` and `replay-check` open the desk read-only and read one state of the database (`DeskStore.snapshot()`: SQLite's write-ahead log keeps a reader's view fixed while the running desk commits). So they are safe to run every hour next to the running desk, and they never write anything. What a desk repairs or stops for when it opens (lost protective exits, broken records) is reported instead.
+
 Every backtest now runs the same check on its own desk and prints `records check (Stage 9)`. Tests: `tests/test_desk_audit.py` (a clean bot and copy trade pass; an order without a verdict, look-ahead, wrong costs, selling more than held, a token in two sleeves and broken limits are all found). On the random-price backtest (many trades through the real desk) it finds nothing, as it should.
 
 ## 3. Live = backtest (`scheme1.desk.replay`)
@@ -39,10 +41,12 @@ The inputs hold GeckoTerminal data, so they are deleted after 24 hours (D11). Th
 - **Bot sleeve:** the pools that pass today's safety checks (holder rule b). Each pool costs about 2 GeckoTerminal requests per 5 minutes (candles and the safety check), so only a few pools fit in the free limit.
 - **Copy sleeve:** the 4 traders in `copy_traders.txt`, read every minute (Helius); copy rules D23, D24.
 - Started after the 30-day copy test's downloads end: both use GeckoTerminal's small limit (about 4 requests a minute from this machine).
-- `audit` and `verify` run every hour, and `replay-check` at about 20 hours; the results go into the run log.
+- `scripts/stage9_checks.sh` runs `verify`, `audit` and `status` at 5 past every hour, and `replay-check` too while the run is younger than 23 hours (the inputs go at 24 hours, D11). Results: `data/stage9/checks.log`; the desk's own output: `data/stage9/run.log` (both git-ignored).
+- **Restarts:** this cloud machine restarts about every 2 hours (files stay, programs stop). Both scripts are started again after each restart, so every restart is also a real test of check 4. While the desk is off, followed traders' trades wait; after the restart the desk reads them and copies a buy at the price then (D23 has no age limit for a copy: it assumes the desk is about a minute behind).
 
 ## 5. Log
 
 | When (UTC) | What | Result |
 | --- | --- | --- |
 | 2026-12-08 20:04–20:25 | **Trial run**, 15 passes: bot on Fartcoin and BOME, copy on the 4 traders | 7 HOLD decisions (Fartcoin score +0.17 to +0.33, BOME −0.22 to −0.37: below the 0.35 bar); the desk turned DEGRADED at 20:20 when Fartcoin's data stopped being fresh (fail closed, as it should); no trader traded in that window. `verify` ok; `audit` ok (16 records); `replay-check`: the same records (9 inputs, 7 decisions). The trial database was deleted afterwards (D11). |
+| 2026-12-09 | **Fix before the long run.** The hourly checks opened a normal (writable) desk on the database the running desk writes to. Reading while the desk commits a step could show half of it (a fill without its order), and the check would then have written an emergency stop, and its own older copy of the working state, into the live database. Now the checks only read, from one state of the database (section 2). The check script also runs on the clock and survives machine restarts | 5 new tests; 3 of them let the running desk commit in the middle of a check and fail without the fix. 315 tests pass |
