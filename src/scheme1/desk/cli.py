@@ -80,7 +80,7 @@ def copy_step(desk: PaperDesk, watcher: TraderWatcher | None, candles: CandleSto
               resolve: Callable[[str], tuple[CopyMarket | None, str]], price_of: Callable[[str], Decimal | None],
               now: datetime) -> tuple[list[CopyStep], list[StepResult], list[str]]:
     """One copy pass: read the followed wallets and copy their trades, then run the copy positions' new
-    1-minute candles."""
+    1-minute candles, then sell the positions past their time limit that got no candle (``overdue_copies``)."""
     copies: list[CopyStep] = []
     steps: list[StepResult] = []
     notes: list[str] = []
@@ -109,6 +109,15 @@ def copy_step(desk: PaperDesk, watcher: TraderWatcher | None, candles: CandleSto
                  else guard.opened_at.replace(second=0, microsecond=0) if guard else now - 2 * MINUTE)
         for candle in candles.clean_candles(sym, Interval.M1, start=start, end=now - MINUTE + _EPS):
             steps.append(desk.on_candle(CandleInputs(candle, fetched.report, watched=False), now))
+    for sym in desk.overdue_copies(now):  # a token nobody trades brings no candle for the time limit to act on
+        price = price_of(sym)
+        if price is None:
+            notes.append(f"{_short(sym)}: past its time limit with no new candle, and no current price: "
+                         "trying again next minute")
+            continue
+        for f in desk.close_position(sym, price, now, "time limit: no new candle, sold at the current price"):
+            notes.append(f"{_short(sym)}: time limit with no new candle: {f.side.value} {f.quantity} at "
+                         f"{f.price:.10g} (fee {f.fee})")
     return copies, steps, notes
 
 

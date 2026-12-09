@@ -20,7 +20,8 @@ from scheme1.safety.checks import COPY_SAFETY, SafetyConfig, evaluate
 from scheme1.safety.pools import DexScreenerPools, GeckoTerminalPools
 from scheme1.safety.solana import SolanaRpc
 
-COPY_STRATEGY_VERSION = "copy-1.1.0"  # 1.1.0: sells not limited by the candle's volume (D24)
+COPY_STRATEGY_VERSION = "copy-1.1.1"  # 1.1.0: sells not limited by the candle's volume (D24); 1.1.1: the
+# 24-hour limit also acts when the token brings no new candle (nobody trades it)
 
 
 @dataclass(frozen=True)

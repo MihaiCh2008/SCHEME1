@@ -15,7 +15,7 @@ _Built and run 2026-12-07 and 08. Simulation only._
 - Downloads the followed wallets' successful transactions (Helius `getTransactionsForAddress`, 10 credits per 100) and parses them like live: only trades the trader signed.
 - For each token bought big enough to copy: the pool that traded it at the time (the pump.fun bonding curve until the coin moved to a DEX pool) and its 1-minute candles; today's mint settings; SOL/USDC candles for the trader's own price in USD.
 - Replays the trades and the candles through the real desk (`on_trader_trade`, `on_candle`) two ways: **1 minute late** (like the live loop) and **instant** (at the trader's own price).
-- When a token's price data ends and some of it is still held (a stop on a thin token can sell only 5% of each minute's trading, D19), the rest is sold at the last price.
+- A coin nobody trades any more brings no candle. Like the live desk (since 2026-12-09), a copy still held 5 minutes after its 24-hour limit is sold at the last price, and a trader's sell with no candle in the 2 minutes before uses the last price too. (Until 2026-12-09 the rest of a position was sold when the coin's price data ended; the 7-day run 8b used that rule.)
 - Also shown: a research run whose sells are not limited by the minute's trading, and **the traders on their own**: what they made on the coins they bought and sold in the period, at their own prices.
 - Not known for the past, so not checked: the token's liquidity and holders at the time.
 - A long run is safe against a machine restart: `--save-trades FILE`, then `--load-trades FILE --cache FILE2` (downloads kept at most 24 hours, D11).

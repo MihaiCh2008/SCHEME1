@@ -62,6 +62,9 @@ from scheme1.risk import RiskConfig, RiskContext, evaluate_risk
 
 SLEEVES = ("bot", "copy")
 ZERO = Decimal(0)
+# A copy position still held this long after its time limit got no new candle to act on (a token nobody
+# trades brings none): ``overdue_copies`` lists it, and the live loop sells it at the current price.
+COPY_LIMIT_GRACE = timedelta(minutes=5)
 
 
 @dataclass(frozen=True)
@@ -678,10 +681,25 @@ class PaperDesk:
             if not step.fills:
                 step.reasons = ["no current price: sells at the next candle's open"]
 
+    def overdue_copies(self, now: datetime) -> list[str]:
+        """Copy positions held longer than their time limit plus ``COPY_LIMIT_GRACE``. The limit is checked on
+        each new 1-minute candle, and a token nobody trades brings none, so such a position would stay open
+        and keep one of the copy places. The live loop (and the copy backtest) sell these with
+        ``close_position`` at the current price: a pool's price doesn't move without trades. None during an
+        emergency stop, when everything waits for a person."""
+        if self.state_for("copy") is DeskState.EMERGENCY_STOP:
+            return []
+        overdue = []
+        for sym in self.ledgers["copy"].open_symbols():
+            g = self.broker.guard(sym)
+            if g is not None and now - g.opened_at >= g.max_hold + COPY_LIMIT_GRACE:
+                overdue.append(sym)
+        return sorted(overdue)
+
     def close_position(self, symbol: str, price: Decimal, now: datetime, why: str) -> list[Fill]:
         """Sell everything held of ``symbol`` now at ``price`` (minus slippage, plus the fee). An exit that was
-        waiting for a candle with enough trading is canceled and keeps its reason. Used by the copy backtest when
-        a token's price data ends; the live loop doesn't call it."""
+        waiting for a candle with enough trading is canceled and keeps its reason (else: time limit). Used for
+        ``overdue_copies``, live and in the copy backtest; recorded, so ``replay-check`` replays it."""
         sleeve = self._owner(symbol)
         led = self.ledgers[sleeve]
         held = led.quantity(symbol)

@@ -121,6 +121,27 @@ class OneMinuteCandles:
                            raw=b"[]")
 
 
+def test_a_copy_past_its_time_limit_with_no_new_candle_is_sold_at_the_current_price():
+    desk = PaperDesk(DeskStore(), now=NOW)
+    provider = OneMinuteCandles([minute(i, "0.001") for i in range(0, 3)])   # then nobody trades the coin
+    watcher, store = FakeWatcher([trade()]), CandleStore()
+    resolve = lambda mint: (market(), "")  # noqa: E731
+    copies, _, _ = copy_step(desk, watcher, store, provider, resolve, lambda s: None, NOW)
+    assert copies[0].action == "bought"
+
+    provider.now = almost = NOW + timedelta(hours=24, minutes=4)          # past the 24 hours, within 5 minutes
+    _, steps, notes = copy_step(desk, watcher, store, provider, resolve, lambda s: Decimal("0.0009"), almost)
+    assert len(steps) == 3 and desk.ledgers["copy"].quantity(POOL) > 0 and notes == []
+
+    provider.now = due = NOW + timedelta(hours=24, minutes=5)
+    _, _, notes = copy_step(desk, watcher, store, provider, resolve, lambda s: None, due)
+    assert desk.ledgers["copy"].quantity(POOL) > 0 and "no current price" in notes[0]   # tries again next minute
+    _, _, notes = copy_step(desk, watcher, store, provider, resolve, lambda s: Decimal("0.0009"), due)
+    assert desk.ledgers["copy"].quantity(POOL) == 0 and "time limit with no new candle: SELL" in notes[0]
+    trip, = desk.status()["sleeves"]["copy"]["trades"]
+    assert trip.exit_reasons == ["time_limit"] and trip.closed_at == due and desk.check() == []
+
+
 def test_copy_loop_buys_runs_the_positions_candles_and_sells_when_the_trader_does():
     desk = PaperDesk(DeskStore(), now=NOW)
     looked_up = []

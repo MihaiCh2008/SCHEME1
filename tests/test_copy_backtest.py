@@ -93,16 +93,49 @@ def test_trailing_stop_on_the_tokens_candles_and_reasons_for_skipped_buys():
     assert small.run.trades == [] and small.skips["too small to copy"] == 1
 
 
-def test_a_position_still_held_when_the_price_data_ends_is_sold_at_the_last_price():
-    prices = [0.001, 0.001, 0.0011, 0.0011, 0.0011]
-    d = data([trade(Side.BUY, 0)], prices)
+def short_limit(minutes=10):
+    """The copy rules with a short time limit, so a test needs only a few candles."""
+    copy = CopyConfig()
+    return DeskConfig(copy=replace(copy, exits=replace(copy.exits, max_hold=timedelta(minutes=minutes))))
+
+
+def cut(d, last):
+    """Nobody trades the coin after minute ``last``: GeckoTerminal then has no candles for it."""
     h = d.prices[MINT]
-    quiet = tuple(c if i < 3 else c.model_copy(update={"volume": D(0)}) for i, c in enumerate(h.candles))
-    d.prices[MINT] = History(h.symbol, h.interval, quiet, (), 0)  # nobody trades the coin after minute 2
+    d.prices[MINT] = History(h.symbol, h.interval, h.candles[:last + 1], (), 0)
+    return d.prices[MINT].candles
+
+
+def test_a_coin_nobody_trades_any_more_is_sold_at_the_last_price_when_its_time_limit_passes():
+    d = data([trade(Side.BUY, 0)], [0.001, 0.001, 0.0011] + [0.0011] * 27)   # 30 minutes in the test
+    left = cut(d, 2)
+    cr = replay(d, short_limit(10), "late")
+    t, = cr.run.trades
+    bought = T0 + timedelta(seconds=70)                       # the buy (minute 0 + 10 s) copied 1 minute late
+    assert t.opened_at == bought and t.closed_at == bought + timedelta(minutes=15)   # the limit + 5 minutes
+    assert t.exit_reasons == ["time_limit"] and t.pnl > 0 and cr.closed_without_candle == 1
+    assert cr.run.in_market[-1] is False and cr.run.audit_findings == []
+    assert left[-1].close == D("0.0011")
+    held = replay(data([trade(Side.BUY, 0)], [0.001] * 30), short_limit(60), "late")   # within its limit
+    assert held.run.trades[0].closed_at is None and held.closed_without_candle == 0   # stays open, like live
+
+
+def test_a_late_copy_bought_after_the_last_candle_is_sold_too():
+    d = data([trade(Side.BUY, 2)], [0.001] * 30)
+    cut(d, 2)                                                  # the trader's buy is the coin's last trade
+    cr = replay(d, short_limit(10), "late")
+    t, = cr.run.trades
+    assert t.opened_at == T0 + 2 * M + timedelta(seconds=70) and t.closed_at == t.opened_at + timedelta(minutes=15)
+    assert cr.closed_without_candle == 1 and cr.run.in_market[-1] is False
+
+
+def test_a_late_copy_of_a_sell_uses_the_last_price_when_nobody_traded_for_minutes():
+    d = data([trade(Side.BUY, 0), trade(Side.SELL, 20)], [0.001, 0.001, 0.0012] + [0.0012] * 27)
+    cut(d, 2)                                                  # no candle near the trader's sell at minute 20
     cr = replay(d, DeskConfig(), "late")
     t, = cr.run.trades
-    assert cr.closed_at_data_end == 1 and t.closed_at == quiet[-1].close_time
-    assert t.exit_reasons == ["time_limit"] and t.pnl > 0 and cr.run.in_market[-1] is False
+    assert t.exit_reasons == ["trader_exit"] and t.closed_at == T0 + 20 * M + timedelta(seconds=70)
+    assert t.pnl > 0 and cr.closed_without_candle == 0
 
 
 def test_a_copy_stop_sells_everything_in_a_thin_minute():  # D24
@@ -113,11 +146,11 @@ def test_a_copy_stop_sells_everything_in_a_thin_minute():  # D24
     d.prices[MINT] = History(h.symbol, h.interval, thin, (), 0)  # 1 USD traded a minute
     now = replay(d, DeskConfig(), "late")
     t, = now.run.trades
-    assert now.closed_at_data_end == 0 and t.closed_at == thin[2].close_time and t.exit_reasons == ["stop_loss"]
+    assert t.closed_at == thin[2].close_time and t.exit_reasons == ["stop_loss"] and now.run.in_market[-1] is False
     capped = DeskConfig(copy=replace(CopyConfig(), broker=replace(CopyConfig().broker, participation_pct=D(5))))
     before = replay(d, capped, "late")                        # the old rule: 5% of the minute's volume
     b, = before.run.trades
-    assert before.closed_at_data_end == 1 and b.closed_at == thin[-1].close_time and t.pnl > b.pnl
+    assert b.closed_at is None and before.run.in_market[-1] is True   # most of it was still unsold
 
 
 def test_skip_reasons_keep_the_failed_risk_checks():

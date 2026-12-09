@@ -96,8 +96,8 @@ def main(argv: list[str] | None = None) -> int:
     m = summarize(late.run)
     lines += ["", f"Why buys were not copied (1 minute late): {dict(late.skips.most_common())}",
               f"Exits: {m.exits}; time in the market {m.time_in_market_pct:.1f}%; fees {m.fees:.2f} USD",
-              f"Sold at the last price because the token's price data ended: "
-              f"{', '.join(f'{cr.run.label} {cr.closed_at_data_end}' for cr in runs.values())}",
+              f"Sold at the last price because the time limit passed with no new candle: "
+              f"{', '.join(f'{cr.run.label} {cr.closed_without_candle}' for cr in runs.values())}",
               f"Requests: {data.rpc_calls} to Helius", records_line(cr.run for cr in runs.values())]
     lines += [f"  note: {n}" for n in data.notes[:15]] + ([f"  ... {len(data.notes) - 15} more notes"]
                                                           if len(data.notes) > 15 else [])
@@ -112,7 +112,7 @@ def main(argv: list[str] | None = None) -> int:
         "by_trader": {mode: {k: {kk: str(vv) for kk, vv in v.items()} for k, v in cr.by_trader.items()}
                       for mode, cr in runs.items()},
         "skips": {mode: dict(cr.skips) for mode, cr in runs.items()},
-        "closed_at_data_end": {mode: cr.closed_at_data_end for mode, cr in runs.items()},
+        "closed_without_candle": {mode: cr.closed_without_candle for mode, cr in runs.items()},
         "own": {t: {"tokens": o.tokens, "wins": o.wins, "spent_usd": str(o.spent_usd), "profit_usd": str(o.profit_usd),
                     "still_held": o.still_held} for t, o in own.items()},
         "notes": data.notes}, indent=1, default=str))

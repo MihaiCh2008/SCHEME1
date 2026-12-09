@@ -15,11 +15,11 @@ Two ways to copy, side by side:
 Both go through ``PaperDesk.on_trader_trade`` and the copy sleeve's rules: size, 5 positions, 1% slippage
 and 1% fee, the trailing stop and the 24-hour limit on 1-minute candles, the trader's sell.
 
-**When a token's price data ends** (we download it until the trader's sell + 10 minutes, or the 24-hour
-limit) and the sleeve still holds some of it, the rest is sold at the last price, with the usual slippage
-and fee. This happens when an exit waits for the next candle with any trade (a coin nobody trades any
-more). Without it, such a position would stay open for the rest of the test and take one of the 5 places.
-``CopyRun.closed_at_data_end`` counts them.
+**A coin nobody trades any more** brings no candle, so its time limit can't act. Like the live loop
+(``PaperDesk.overdue_copies``), a copy position still held 5 minutes after its limit is sold at the last
+price (a pool's price doesn't move without trades), with the usual slippage and fee.
+``CopyRun.closed_without_candle`` counts them. For the same reason a trader's sell that finds no candle in
+the last 2 minutes uses the last price, like the live loop's current price.
 
 Not known for the past, so not checked: the token's liquidity and its holders when the trade happened.
 """
@@ -41,7 +41,7 @@ from scheme1.contracts import (
 from scheme1.copytrade import CopyMarket, Trader, parse_trade
 from scheme1.data.providers.base import MarketDataProvider, ProviderError
 from scheme1.desk.audit import audit
-from scheme1.desk.desk import CandleInputs, DeskConfig, PaperDesk
+from scheme1.desk.desk import COPY_LIMIT_GRACE, CandleInputs, DeskConfig, PaperDesk
 from scheme1.desk.store import DeskStore
 from scheme1.safety.checks import static_token_checks
 from scheme1.safety.pools import MULTI_MAX, GeckoTerminalPools
@@ -72,6 +72,12 @@ def price_at(h: History, t: datetime) -> Decimal | None:
         return None
     c = h.candles[i]
     return c.close if t - c.close_time <= 2 * MINUTE else None
+
+
+def last_close(h: History, t: datetime) -> Decimal | None:
+    """Close of the last candle that closed by ``t``, however old: a pool's price doesn't move without trades."""
+    i = bisect_right([c.close_time for c in h.candles], t) - 1
+    return h.candles[i].close if i >= 0 else None
 
 
 def trader_price_usd(trade: TraderTrade, sol_usd: History | None) -> Decimal | None:
@@ -257,7 +263,7 @@ class CopyRun:
     by_trader: dict[str, dict[str, Decimal | int]]
     followed_buys: Counter  # trader -> buys seen (big enough or not)
     skips: Counter  # reason -> count
-    closed_at_data_end: int = 0  # positions sold at the last price because the token's price data ended
+    closed_without_candle: int = 0  # positions sold at the last price: time limit passed, no new candle
 
 
 def _skip_reason(reason: str) -> str:
@@ -272,19 +278,25 @@ def replay(data: CopyData, config: DeskConfig, mode: str) -> CopyRun:
     desk = PaperDesk(DeskStore(), config, now=data.start)
     copy_ledger = desk.ledgers["copy"]
     events: list[tuple[datetime, int, tuple]] = []
+    overdue_after = config.copy.exits.max_hold + COPY_LIMIT_GRACE
     for tr in data.trades:
         if mode == "late":
             at = tr.block_time + LATE
-            price = price_at(data.prices[tr.mint], at) if tr.mint in data.prices else None
+            h = data.prices.get(tr.mint)
+            price = price_at(h, at) if h is not None else None
+            if price is None and h is not None and tr.side is Side.SELL:
+                price = last_close(h, at)  # nobody traded in the last 2 minutes: the price hasn't moved
         else:
             at = tr.block_time
             price = trader_price_usd(tr, data.sol_usd) if tr.mint in data.prices or tr.side is Side.SELL else None
         events.append((at, 1, ("trade", tr, price)))
+        if tr.side is Side.BUY and at + overdue_after < data.end:
+            events.append((at + overdue_after, 2, ("clock",)))  # when a copy of it would be overdue
     for h in data.prices.values():
         events += [(c.close_time, 0, ("candle", c)) for c in h.candles]
-        if h.candles:
-            events.append((h.candles[-1].close_time, 2, ("data_end", h)))
+    events.append((data.end, 2, ("clock",)))
     events.sort(key=lambda e: (e[0], e[1]))
+    mint_of = {pool: mint for mint, pool in data.pools.items()}
     ok = ValidationReport(batch_id="copy_backtest", status=DataStatus.OK, candles_in=1, candles_out=1,
                           checked_at=data.start)
 
@@ -294,15 +306,17 @@ def replay(data: CopyData, config: DeskConfig, mode: str) -> CopyRun:
     followed = Counter()
     ended = 0
     for at, _, event in events:
+        for sym in desk.overdue_copies(at):  # like the live loop, which checks every minute
+            price = last_close(data.prices[mint_of[sym]], at)
+            if price is not None:
+                ended += bool(desk.close_position(sym, price, at, "time limit: no new candle, sold at the last price"))
         if event[0] == "candle":
             c = event[1]
             if c.symbol not in desk.copy_symbols():
                 continue
             desk.on_candle(CandleInputs(c, ok, watched=False), now=c.close_time)
-        elif event[0] == "data_end":
-            h = event[1]
-            ended += bool(desk.close_position(h.symbol, h.candles[-1].close, at,
-                                              "price data ended: sold at the last price"))
+        elif event[0] == "clock":
+            pass
         else:
             tr, price = event[1], event[2]
             if tr.side is Side.BUY:
@@ -344,4 +358,5 @@ def replay(data: CopyData, config: DeskConfig, mode: str) -> CopyRun:
                     for r in desk.store.records("copy_decision") if r["action"] == "skipped" for reason in r["reasons"])
     run.audit_findings = desk.check() + audit(desk.store, config).findings
     desk.store.close()
-    return CopyRun(run=run, by_trader=dict(by_trader), followed_buys=followed, skips=skips, closed_at_data_end=ended)
+    return CopyRun(run=run, by_trader=dict(by_trader), followed_buys=followed, skips=skips,
+                   closed_without_candle=ended)

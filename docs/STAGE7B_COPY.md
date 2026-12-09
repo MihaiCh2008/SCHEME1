@@ -48,6 +48,8 @@ The fill price is the **higher** of GeckoTerminal's and DexScreener's current pr
 
 **The same trader sells** (any amount) → we sell the whole position right away, at the **lower** current price − 1% slippage. If no price can be read, it sells at the next 1-minute open. Another trader's sell doesn't count.
 
+**The 24-hour limit without trading** (since 2026-12-09, `copy-1.1.1`): the limit is checked on each new 1-minute candle, and a coin nobody trades any more brings none. So a copy position still held **5 minutes after its limit** is sold at the **lower** current price, like a trader's sell (a pool's price doesn't move without trades). Without this, a dead coin would keep one of the 5 copy places for ever. If no price can be read, it tries again the next minute. Not during an emergency stop.
+
 **The bot's own decision is skipped** for a token the copy sleeve holds.
 
 ## 4. Running it

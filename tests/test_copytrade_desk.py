@@ -179,6 +179,14 @@ def test_a_copy_stop_sells_everything_even_in_a_quiet_minute():  # D24
     assert desk.ledgers["copy"].quantity(POOL) == 0 and desk.broker.guard(POOL) is None
 
 
+def test_a_copy_is_overdue_5_minutes_after_its_time_limit_but_not_during_an_emergency_stop():
+    desk, _ = bought_desk()
+    due = NOW + timedelta(hours=24, minutes=5)
+    assert desk.overdue_copies(due - timedelta(seconds=1)) == [] and desk.overdue_copies(due) == [POOL]
+    desk.kill("test", due)
+    assert desk.overdue_copies(due + timedelta(hours=1)) == []           # everything waits for a person
+
+
 def test_closing_a_position_whose_exit_waits_for_a_trade():
     desk, _ = bought_desk()
     at = NOW + timedelta(seconds=30)
