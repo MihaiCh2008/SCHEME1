@@ -61,6 +61,8 @@ The fill price is the **higher** of GeckoTerminal's and DexScreener's current pr
 
 The move is recorded (a desk event, and an input that `replay-check` replays). Found in the Stage 9 run: trader3's copy of Edwhka… was bought on the curve 2 minutes before it graduated (STAGE9_E2E.md section 5).
 
+**Late data** (since 2026-12-09): each minute the desk asks for a copy position's newest 15 one-minute candles. When they don't reach back to the last candle it ran (GeckoTerminal was late and caught up, or the desk was stopped), it asks again for every minute since then, so the trailing stop sees every minute. Found in the Stage 9 run: GeckoTerminal was up to 50 minutes late (STAGE9_E2E.md section 5).
+
 **The bot's own decision is skipped** for a token the copy sleeve holds.
 
 ## 4. Running it
@@ -82,7 +84,7 @@ New tests (266 in total, no network):
 | --- | --- | --- |
 | `test_copytrade_watch.py` | 15 | pump.fun buy in SOL, sell paid in wrapped SOL, USDC buy (fee isn't the payment), not signed, failed, transfers, two tokens; first poll marks "now", a flooded wallet read through its successful transactions only (and the rest next minute), a transaction not ready yet, one broken wallet, the trader file |
 | `test_copytrade_desk.py` | 21 | copy buy with the copy sleeve's costs; every reason to skip; one token per sleeve; 5 positions max; the copied trader's sell; another trader's sell is ignored; sell without a price; trailing stop on 1-minute candles (the buy's own minute ignored); 24 h limit; overdue copies (5 minutes after the limit, not in an emergency stop); closing a position whose exit waits; a copy follows its token to a new pool and keeps its name in the books (also after a restart); sleeves after a restart; the bot skips a copy-held token; rebalancing and its replay; weights |
-| `test_desk_cli.py` | +4 | the copy loop: no lookups for a skipped buy, cursors saved, candles of the position, sell; a copy past its time limit with no new candle; a coin that moves to a new pool (followed after 3 quiet minutes, the missed minutes run, the trader's sell at the new pool's price, the replay gives the same records); the pool lookup at most once per 10 minutes per coin |
+| `test_desk_cli.py` | +5 | the copy loop: no lookups for a skipped buy, cursors saved, candles of the position, sell; a copy past its time limit with no new candle; a coin that moves to a new pool (followed after 3 quiet minutes, the missed minutes run, the trader's sell at the new pool's price, the replay gives the same records); the pool lookup at most once per 10 minutes per coin; late data that catches up (every missed minute asked for and run, a stop in them found) |
 | `test_ledger.py` | +1 | capital moves keep the books balanced and replay exactly |
 | `test_desk.py` | +1 | a late live decision never fills at an older price (see section 7) |
 
