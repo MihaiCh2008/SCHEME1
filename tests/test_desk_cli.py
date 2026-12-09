@@ -94,7 +94,7 @@ from decimal import Decimal  # noqa: E402
 from scheme1.contracts import CandleBatch, DataKind, Provenance  # noqa: E402
 from scheme1.copytrade import PollResult  # noqa: E402
 from scheme1.desk.cli import copy_step, describe_copy  # noqa: E402
-from test_copytrade_desk import FOLLOWED, NOW, POOL, market, minute, trade  # noqa: E402
+from test_copytrade_desk import FOLLOWED, MINT, NOW, POOL, market, minute, trade  # noqa: E402
 
 
 class FakeWatcher:
@@ -169,3 +169,96 @@ def test_copy_loop_buys_runs_the_positions_candles_and_sells_when_the_trader_doe
     provider.now = NOW + timedelta(minutes=3, seconds=30)
     copies, _, _ = copy_step(desk, watcher, store, provider, resolve, lambda s: Decimal("0.0012"), provider.now)
     assert copies[0].action == "sold" and desk.ledgers["copy"].quantity(POOL) == 0
+
+
+class PoolCandles:
+    """Serves each pool's 1-minute candles that have closed by ``now``."""
+
+    name = "fake"
+
+    def __init__(self, by_pool):
+        self.by_pool, self.now, self.asked = by_pool, NOW, []
+
+    def fetch_candles(self, symbol, interval, *, limit=300, end=None):
+        self.asked.append((symbol, limit))
+        shown = [c for c in self.by_pool.get(symbol, []) if c.close_time <= self.now][-limit:]
+        prov = Provenance(provider="fake", kind=DataKind.FIXTURE, retrieved_at=self.now, content_sha256="0" * 64)
+        return FetchResult(batch=CandleBatch(symbol=symbol, interval=interval, provenance=prov, candles=tuple(shown)),
+                           raw=b"[]")
+
+
+def test_a_copied_token_that_moves_to_a_new_pool_is_followed_there():
+    from scheme1.desk.replay import replay_check
+    new_pool = "solana:BjpwcdfcUrr6M1kqfLvcoRRYsJ1R9WrEUMrZd6GKCyNu"
+    desk = PaperDesk(DeskStore(), now=NOW, record_inputs=True)
+    curve = [minute(i, "0.001") for i in range(0, 2)]                  # the bonding curve: full after 2 minutes
+    dex = [minute(i, "0.002", h="0.0024", lo="0.0019", symbol=new_pool) for i in range(2, 9)]
+    provider = PoolCandles({POOL: curve, new_pool: dex})
+    sell_at = NOW + timedelta(minutes=8)
+    watcher = FakeWatcher([trade()], [], [], [], [], [trade(Side.SELL, sig="sell", at=sell_at)])
+    store, asked, priced = CandleStore(), [], []
+
+    def market_now(mint, pool):
+        asked.append((mint, pool))
+        return (None if len(asked) == 1 else new_pool), "the bonding curve is full"
+
+    def price_of(pool):
+        priced.append(pool)
+        return Decimal("0.0021")
+
+    def step(at):
+        provider.now = at
+        return copy_step(desk, watcher, store, provider, lambda mint: (market(), ""), price_of, at, market_now)
+
+    assert step(NOW)[0][0].action == "bought"
+    assert len(step(NOW + timedelta(minutes=1, seconds=53))[1]) == 2    # the curve's 2 candles
+    assert step(NOW + timedelta(minutes=3, seconds=53))[1] == [] and asked == []   # quiet for 2:53: no look yet
+    _, steps, notes = step(NOW + timedelta(minutes=4, seconds=53))      # quiet for 3:53: where does it trade?
+    assert asked == [(MINT, POOL)] and steps == [] and notes == [] and desk.market_of(POOL) == POOL  # stays
+    _, steps, notes = step(NOW + timedelta(minutes=5, seconds=53))      # now the token trades elsewhere
+    assert len(asked) == 2 and desk.market_of(POOL) == new_pool and "trades in pool Bjpw…CyNu now" in notes[0]
+    assert (new_pool, 6) in provider.asked                              # enough candles to catch up
+    assert [(s.symbol, s.candle_open_time.minute) for s in steps] == [(POOL, m) for m in (5, 6, 7, 8)]
+    assert desk.status()["sleeves"]["copy"]["positions"][0]["mark"] == Decimal("0.002")
+    copies, _, _ = step(sell_at)                                        # the trader sells: at the new pool's price
+    assert copies[0].action == "sold" and priced == [new_pool] and copies[0].fills[0].symbol == POOL
+    assert desk.ledgers["copy"].quantity(POOL) == 0 and desk.check() == []
+    diffs, counts = replay_check(desk.store)
+    assert diffs == [] and counts["move"] == 1
+
+
+def test_the_pool_lookup_follows_a_full_bonding_curve_once_per_coin_every_10_minutes():
+    from types import SimpleNamespace
+    from scheme1.data.providers.base import ProviderError
+    from scheme1.desk.cli import market_finder
+
+    curve, dex, small = "solana:Curve", "solana:Dex", "solana:Small"
+    listed = {
+        "graduated": [(curve, "pump-fun"), (dex, "pumpswap"), (small, "meteora")],   # most traded first
+        "on the curve": [(curve, "pump-fun")],
+        "quiet": [(dex, "pumpswap"), (small, "meteora")],
+        "gone": [(small, "meteora")],
+    }
+
+    class Gecko:
+        calls = 0
+
+        def token_pools(self, mint):
+            Gecko.calls += 1
+            if mint == "broken":
+                raise ProviderError("geckoterminal", "http_429", "slow down")
+            return [(SimpleNamespace(symbol=sym), dex_id) for sym, dex_id in listed[mint]]
+
+    clock = [NOW]
+    find = market_finder(Gecko(), clock=lambda: clock[0])
+    pool, why = find("graduated", curve)
+    assert pool == dex and "bonding curve is full" in why and "pumpswap" in why and Gecko.calls == 1
+    clock[0] = NOW + timedelta(minutes=9)
+    assert find("graduated", curve) == (None, "") and Gecko.calls == 1    # looked up 9 minutes ago: not again
+    clock[0] = NOW + timedelta(minutes=10)
+    assert find("graduated", curve)[0] == dex and Gecko.calls == 2
+    assert find("on the curve", curve) == (None, "")                     # not full yet: nowhere else to go
+    assert find("quiet", dex) == (None, "")                              # a quiet coin in a DEX pool stays
+    pool, why = find("gone", dex)                                         # its pool is no longer listed
+    assert pool == small and "no longer listed" in why
+    assert find("broken", curve) == (None, "") and Gecko.calls == 6

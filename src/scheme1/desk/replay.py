@@ -3,8 +3,9 @@
 The live loop and a backtest run the same code (ARCHITECTURE.md section 1). This check proves it on a real
 run. A desk started with ``record_inputs=True`` keeps everything it was handed, in order, in
 ``desk_inputs``: candles with their data and safety checks, the followed traders' trades with the market
-lookups, restarts and operator commands. A fresh desk in memory gets the same inputs in the same order. Its
-decisions, orders, fills, desk events and final equity must equal the live ones (record ids aside).
+lookups, the pool moves of copied tokens, restarts and operator commands. A fresh desk in memory gets the
+same inputs in the same order. Its decisions, orders, fills, desk events and final equity must equal the
+live ones (record ids aside).
 
 The inputs hold provider data, so they are kept 24 hours (D11): the check covers a run only while nothing
 has been purged yet, so run it within the first 24 hours (``python -m scheme1.desk.cli replay-check``).
@@ -51,6 +52,8 @@ def replay(store: DeskStore, config: DeskConfig | None = None) -> tuple[DeskStor
                                  market_note=p["market_note"], exit_price=price)
         elif kind == "close":
             desk.close_position(p["symbol"], Decimal(p["price"]), at, p["why"])
+        elif kind == "move":
+            desk.move_market(p["symbol"], p["market"], at, p["why"])
         elif kind == "data":
             desk.note_data(p["symbol"], DataStatus(p["status"]), at, p["detail"])
         elif kind == "pause":

@@ -215,6 +215,7 @@ What it means:
 - **Candles, not single trades:** 5-minute candles for the bot, 1-minute for copies. Inside a candle the order of high and low is unknown, so a stop is assumed first (the worse case). Nothing faster than a minute can be measured.
 - **One market period:** 60 days in which all 14 coins fell 34% to 59%, and 7 and 30 days of copy trades. A rising market may give other numbers.
 - **Copy samples:** 100 copies in 7 days, 273 in 30 days (the 30-day run stopped buying after 16 days at the drawdown limit). The ranges are still wide, and a few big winners move the result a lot.
+- **Coins that moved pools:** the copy backtest reads one pool per coin. A coin bought on its pump.fun bonding curve that graduated while held kept the curve's last price until the trader sold or the 24-hour limit came, where the live desk now follows it to its new pool (STAGE7B_COPY.md section 3, found in Stage 9). How many of the 273 copies this touched is not known; at most the 6 time-limit exits and some of the 120 trader sells.
 - **Copy costs are a guess** (1% fee and 1% slippage a side). They take about as much as the copies make before costs, so the copy result depends on them.
 - **The 8c variants turn off the drawdown stop and the daily limit,** so they trade more than the real desk would.
 

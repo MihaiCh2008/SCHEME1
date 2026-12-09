@@ -11,7 +11,8 @@
   desk was off only run through the broker. A new desk starts from the newest candle, never the past.
 - **Copy trading** (``--traders``, one ``name address`` per line): every minute, read the followed
   wallets' new trades and copy them, then run the copy positions' 1-minute candles (trailing stop,
-  24-hour limit). Trades from before the desk started are never copied.
+  24-hour limit). Trades from before the desk started are never copied. A copied token that moves to
+  another pool (a pump.fun coin leaving its bonding curve) is followed there.
 Ctrl+C stops it safely: every step is saved whole or not at all.
 
 ``verify`` checks the audit log's hash chain and the books. ``audit`` (Stage 9) also checks every record:
@@ -36,9 +37,9 @@ from typing import Callable, Iterator
 from scheme1.contracts import DataStatus, Interval, SafetyReport, Side
 from scheme1.copytrade import CopyMarket, PollResult, TraderWatcher, exit_price, load_traders, resolve_buy
 from scheme1.data.pipeline import ingest
-from scheme1.data.providers.base import MarketDataProvider
+from scheme1.data.providers.base import MarketDataProvider, ProviderError
 from scheme1.data.providers.geckoterminal import (
-    ATTRIBUTION, GeckoTerminalProvider, geckoterminal_client, pool_symbol,
+    ATTRIBUTION, MAX_LIMIT, GeckoTerminalProvider, geckoterminal_client, pool_symbol,
 )
 from scheme1.data.store import CandleStore
 from scheme1.desk.desk import CandleInputs, CopyStep, DeskConfig, PaperDesk, StepResult
@@ -48,6 +49,9 @@ from scheme1.features.from_store import snapshot_at
 
 _EPS = timedelta(microseconds=1)
 MINUTE = timedelta(minutes=1)
+MOVE_CHECK_AFTER = timedelta(minutes=3)  # a copy position's pool without a candle this long: did its token move?
+MOVE_CHECK_EVERY = timedelta(minutes=10)  # one look per token at most this often (GeckoTerminal's small budget)
+CURVE_DEX = "pump-fun"  # GeckoTerminal's name for pump.fun bonding curves
 
 
 def run_step(desk: PaperDesk, candles: CandleStore, provider: MarketDataProvider, symbols: list[str],
@@ -78,9 +82,16 @@ def run_step(desk: PaperDesk, candles: CandleStore, provider: MarketDataProvider
 
 def copy_step(desk: PaperDesk, watcher: TraderWatcher | None, candles: CandleStore, provider: MarketDataProvider,
               resolve: Callable[[str], tuple[CopyMarket | None, str]], price_of: Callable[[str], Decimal | None],
-              now: datetime) -> tuple[list[CopyStep], list[StepResult], list[str]]:
+              now: datetime, market_now: Callable[[str, str], tuple[str | None, str]] | None = None,
+              ) -> tuple[list[CopyStep], list[StepResult], list[str]]:
     """One copy pass: read the followed wallets and copy their trades, then run the copy positions' new
-    1-minute candles, then sell the positions past their time limit that got no candle (``overdue_copies``)."""
+    1-minute candles, then sell the positions past their time limit that got no candle (``overdue_copies``).
+
+    ``price_of(pool)``: a pool's current price. ``market_now(mint, pool)``: the pool the token trades in now
+    instead of ``pool``, and why (None: it didn't move, or it wasn't looked up now). A copy position whose
+    pool brought no candle for ``MOVE_CHECK_AFTER`` asks it: a token that moved (a pump.fun coin leaves its
+    bonding curve for a DEX pool when the curve is full) is followed there (``PaperDesk.move_market``), and
+    the candles missed since the last one run first, so the trailing stop sees what happened in the new pool."""
     copies: list[CopyStep] = []
     steps: list[StepResult] = []
     notes: list[str] = []
@@ -96,10 +107,12 @@ def copy_step(desk: PaperDesk, watcher: TraderWatcher | None, candles: CandleSto
                     copies.append(desk.on_trader_trade(trade, now, market, market_note=note))
             else:
                 sym = desk.copy_position_for(trade)
-                copies.append(desk.on_trader_trade(trade, now, exit_price=price_of(sym) if sym else None))
+                price = price_of(desk.market_of(sym)) if sym else None
+                copies.append(desk.on_trader_trade(trade, now, exit_price=price))
         desk.save_cursors(polled.cursors, {t.wallet: t.name for t in getattr(watcher, "traders", [])})
     for sym in desk.copy_symbols():
-        fetched = ingest(provider, candles, sym, Interval.M1, now, limit=15)
+        market = desk.market_of(sym)
+        fetched = ingest(provider, candles, market, Interval.M1, now, limit=15)
         if fetched.report.status is DataStatus.UNAVAILABLE:
             notes.append(f"{_short(sym)}: no candles ({fetched.error})")
             continue
@@ -107,10 +120,26 @@ def copy_step(desk: PaperDesk, watcher: TraderWatcher | None, candles: CandleSto
         guard = desk.broker.guard(sym)
         start = (datetime.fromisoformat(last) + MINUTE if last
                  else guard.opened_at.replace(second=0, microsecond=0) if guard else now - 2 * MINUTE)
-        for candle in candles.clean_candles(sym, Interval.M1, start=start, end=now - MINUTE + _EPS):
+        new = candles.clean_candles(market, Interval.M1, start=start, end=now - MINUTE + _EPS)
+        mint = desk.copy_mints.get(sym)
+        if not new and market_now is not None and mint is not None and now - start >= MOVE_CHECK_AFTER:
+            pool, why = market_now(mint, market)
+            if pool is not None and pool != market and desk.move_market(sym, pool, now, why):
+                notes.append(f"{_short(sym)}: its token trades in pool {_short(pool)} now ({why}); "
+                             "its prices come from there from now on")
+                market = pool
+                missed = min(MAX_LIMIT, int((now - start) / MINUTE) + 2)
+                fetched = ingest(provider, candles, market, Interval.M1, now, limit=missed)
+                if fetched.report.status is DataStatus.UNAVAILABLE:
+                    notes.append(f"{_short(sym)}: no candles from {_short(market)} yet ({fetched.error})")
+                    continue
+                new = candles.clean_candles(market, Interval.M1, start=start, end=now - MINUTE + _EPS)
+        for candle in new:
+            if market != sym:  # the position keeps its pool name in the books; its prices come from `market`
+                candle = candle.model_copy(update={"symbol": sym})
             steps.append(desk.on_candle(CandleInputs(candle, fetched.report, watched=False), now))
     for sym in desk.overdue_copies(now):  # a token nobody trades brings no candle for the time limit to act on
-        price = price_of(sym)
+        price = price_of(desk.market_of(sym))
         if price is None:
             notes.append(f"{_short(sym)}: past its time limit with no new candle, and no current price: "
                          "trying again next minute")
@@ -119,6 +148,38 @@ def copy_step(desk: PaperDesk, watcher: TraderWatcher | None, candles: CandleSto
             notes.append(f"{_short(sym)}: time limit with no new candle: {f.side.value} {f.quantity} at "
                          f"{f.price:.10g} (fee {f.fee})")
     return copies, steps, notes
+
+
+def market_finder(gecko, every: timedelta = MOVE_CHECK_EVERY,
+                  clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+                  ) -> Callable[[str, str], tuple[str | None, str]]:
+    """``market_now`` for ``copy_step``, from the token's pools on GeckoTerminal (``gecko.token_pools``, most
+    traded first). A token has moved only when its pool is a pump.fun bonding curve (full curves never trade
+    again) or no longer listed, and it trades in another pool that is no curve: then that pool, and why. A
+    quiet coin in a DEX pool stays where it is. Each token is looked up at most once per ``every``:
+    GeckoTerminal's request budget is small."""
+    looked: dict[str, datetime] = {}
+
+    def market_now(mint: str, pool: str) -> tuple[str | None, str]:
+        t = clock()
+        if mint in looked and t - looked[mint] < every:
+            return None, ""
+        looked[mint] = t
+        try:
+            pools = gecko.token_pools(mint)
+        except ProviderError:
+            return None, ""
+        listed = {snap.symbol: dex_id for snap, dex_id in pools}
+        if pool in listed and listed[pool] != CURVE_DEX:
+            return None, ""
+        other = [(snap.symbol, dex_id) for snap, dex_id in pools if snap.symbol != pool and dex_id != CURVE_DEX]
+        if not other:
+            return None, ""
+        new, dex_id = other[0]
+        why = ("its pump.fun bonding curve is full" if pool in listed else "its pool is no longer listed")
+        return new, f"{why}; it trades on {dex_id or 'a DEX'} now"
+
+    return market_now
 
 
 def _short(symbol: str) -> str:
@@ -191,6 +252,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     def resolve(mint: str) -> tuple[CopyMarket | None, str]:
         return resolve_buy(mint, gecko, dex, rpc, copy_safety, datetime.now(timezone.utc))
 
+    market_now = market_finder(gecko)
+
     print(f"Paper desk (simulation only). Market data: GeckoTerminal, DexScreener, Solana RPC. {ATTRIBUTION}")
     print(f"state {desk.state.value}, start cash {desk.initial_cash} (bot / copy: "
           + " / ".join(f"{led.initial_cash:.2f}" for led in desk.ledgers.values())
@@ -204,7 +267,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             now = datetime.now(timezone.utc)
             if watcher is not None or desk.copy_symbols():
                 copies, steps, notes = copy_step(desk, watcher, candles, provider, resolve,
-                                                 lambda sym: exit_price(sym, dex, gecko), now)
+                                                 lambda pool: exit_price(pool, dex, gecko), now, market_now)
                 for line in notes:
                     print(f"  {line}")
                 for c in copies:
@@ -280,6 +343,8 @@ def cmd_status(args: argparse.Namespace) -> int:
             tp = g.levels.take_profit_price if g else None
             exits = (f"; stop {g.levels.stop_price:.10g}" + (f", take profit {tp:.10g}" if tp else "")
                      + (f", copying {s['traders'].get(g.copied_from, g.copied_from[:6])}" if g.copied_from else "")
+                     + (f", prices from pool {_short(p['market'])} (the token moved there)"
+                        if p["market"] != p["symbol"] else "")
                      if g else "")
             print(f"  holding {p['quantity']} {_short(p['symbol'])} bought at {p['avg_entry_price']:.10g} "
                   f"(now {mark}){exits}")

@@ -20,8 +20,9 @@ from scheme1.safety.checks import COPY_SAFETY, SafetyConfig, evaluate
 from scheme1.safety.pools import DexScreenerPools, GeckoTerminalPools
 from scheme1.safety.solana import SolanaRpc
 
-COPY_STRATEGY_VERSION = "copy-1.1.1"  # 1.1.0: sells not limited by the candle's volume (D24); 1.1.1: the
-# 24-hour limit also acts when the token brings no new candle (nobody trades it)
+COPY_STRATEGY_VERSION = "copy-1.1.2"  # 1.1.0: sells not limited by the candle's volume (D24); 1.1.1: the
+# 24-hour limit also acts when the token brings no new candle (nobody trades it); 1.1.2: a position follows its
+# token to the pool it trades in now (a pump.fun coin leaves its bonding curve for a DEX pool)
 
 
 @dataclass(frozen=True)

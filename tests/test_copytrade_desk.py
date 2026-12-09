@@ -187,6 +187,31 @@ def test_a_copy_is_overdue_5_minutes_after_its_time_limit_but_not_during_an_emer
     assert desk.overdue_copies(due + timedelta(hours=1)) == []           # everything waits for a person
 
 
+NEW_POOL = "solana:BjpwcdfcUrr6M1kqfLvcoRRYsJ1R9WrEUMrZd6GKCyNu"
+
+
+def test_a_copy_follows_its_token_to_a_new_pool_and_keeps_its_name_in_the_books(tmp_path):
+    desk, _ = bought_desk(DeskStore(tmp_path / "desk.db"))
+    at = NOW + timedelta(minutes=5)
+    assert desk.market_of(POOL) == POOL
+    assert not desk.move_market("solana:NotHeld", NEW_POOL, at, "x")              # not a copy position
+    assert desk.move_market(POOL, NEW_POOL, at, "the bonding curve is full")
+    assert not desk.move_market(POOL, NEW_POOL, at, "again")                       # already priced from there
+    assert desk.market_of(POOL) == NEW_POOL
+    assert desk.status()["sleeves"]["copy"]["positions"][0]["market"] == NEW_POOL
+    event, = [r for r in desk.store.records("desk_event") if r["event"] == "market_moved"]
+    assert NEW_POOL in event["detail"] and "bonding curve" in event["detail"]
+    desk.store.close()
+    desk = PaperDesk(DeskStore(tmp_path / "desk.db"), now=at)                     # a restart keeps it
+    assert desk.market_of(POOL) == NEW_POOL and desk.check() == []
+    up, down = minute(6, "0.003", h="0.004"), minute(7, "0.0035", lo="0.0029")   # the new pool's prices
+    results = feed(desk, up, down)
+    sell, = results[1].fills
+    assert sell.symbol == POOL and sell.reference_price == D("0.004") * D("0.75")  # the trailing stop acted
+    assert desk.ledgers["copy"].quantity(POOL) == 0 and desk.market_of(POOL) == POOL   # forgotten once sold
+    assert desk.check() == []
+
+
 def test_closing_a_position_whose_exit_waits_for_a_trade():
     desk, _ = bought_desk()
     at = NOW + timedelta(seconds=30)

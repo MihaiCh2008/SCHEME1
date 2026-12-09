@@ -237,6 +237,7 @@ class PaperDesk:
         self.cursors: dict[str, str] = s.get_state("trader_cursors", {})
         self.trader_names: dict[str, str] = s.get_state("trader_names", {})
         self.copy_mints: dict[str, str] = s.get_state("copy_mints", {})  # pool symbol -> token mint
+        self.copy_markets: dict[str, str] = s.get_state("copy_markets", {})  # pool symbol -> pool it trades in now
         self.rebalance_state: dict[str, Any] = s.get_state("rebalance", {"last_at": None, "equity_at_last": {}})
         guards = {g["symbol"]: PositionGuard.from_dict(g) for g in s.get_state("guards", [])}
 
@@ -331,6 +332,7 @@ class PaperDesk:
         held = {sym for led in self.ledgers.values() for sym in led.open_symbols()}
         held |= {o.symbol for o in self.broker.open_orders()}
         self.copy_mints = {sym: mint for sym, mint in self.copy_mints.items() if sym in held}
+        self.copy_markets = {sym: pool for sym, pool in self.copy_markets.items() if sym in held}
         s = self.store
         s.put_state("flags", self.flags)
         s.put_state("equity", self.equity)
@@ -341,6 +343,7 @@ class PaperDesk:
         s.put_state("trader_cursors", self.cursors)
         s.put_state("trader_names", self.trader_names)
         s.put_state("copy_mints", self.copy_mints)
+        s.put_state("copy_markets", self.copy_markets)
         s.put_state("rebalance", self.rebalance_state)
         s.put_state("guards", [g.to_dict() for g in self.broker.guards()])
 
@@ -607,6 +610,29 @@ class PaperDesk:
         """The pool of our copy position in the token this trade is about, if we hold one."""
         led = self.ledgers["copy"]
         return next((s for s, m in self.copy_mints.items() if m == trade.mint and led.quantity(s) > 0), None)
+
+    def market_of(self, symbol: str) -> str:
+        """The pool a copy position's token trades in now: the pool it was bought in, unless the token moved."""
+        return self.copy_markets.get(symbol, symbol)
+
+    def move_market(self, symbol: str, market: str, now: datetime, why: str) -> bool:
+        """From now on take the prices of copy position ``symbol`` from pool ``market``, where its token trades
+        now. A pump.fun coin moves from its bonding curve to a DEX pool when the curve is full, and the curve
+        never trades again: without this, the position's stop and time limit would only ever see its last
+        price there. The position keeps its pool name in the books; only its prices come from ``market``.
+        Recorded, so ``replay-check`` replays it. False when ``symbol`` is no copy position, or already priced
+        from ``market``."""
+        if self.ledgers["copy"].quantity(symbol) <= 0 or self.market_of(symbol) == market:
+            return False
+        with self.store.transaction():
+            self._input("move", now, {"symbol": symbol, "market": market, "why": why})
+            if market == symbol:
+                self.copy_markets.pop(symbol, None)
+            else:
+                self.copy_markets[symbol] = market
+            self._event("market_moved", now, f"{symbol}: prices from {market} from now on ({why})")
+            self._save_state()
+        return True
 
     def _copy_buy(self, trade: TraderTrade, market: CopyMarket | None, market_note: str, now: datetime,
                   step: CopyStep) -> None:
@@ -885,7 +911,8 @@ class PaperDesk:
                 "share": snap.equity / total if total else ZERO, "fees_paid": led.fees_paid,
                 "realized": led.realized_total,
                 "positions": [{"symbol": p.symbol, "quantity": p.quantity, "avg_entry_price": p.avg_entry_price,
-                               "mark": snap.marks.get(p.symbol), "guard": self.broker.guard(p.symbol)}
+                               "mark": snap.marks.get(p.symbol), "guard": self.broker.guard(p.symbol),
+                               "market": self.market_of(p.symbol)}
                               for p in snap.positions],
                 "trades": round_trips(own, orders),
             }

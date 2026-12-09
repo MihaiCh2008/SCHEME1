@@ -51,6 +51,16 @@ The fill price is the **higher** of GeckoTerminal's and DexScreener's current pr
 
 **The 24-hour limit without trading** (since 2026-12-09, `copy-1.1.1`): the limit is checked on each new 1-minute candle, and a coin nobody trades any more brings none. So a copy position still held **5 minutes after its limit** is sold at the **lower** current price, like a trader's sell (a pool's price doesn't move without trades). Without this, a dead coin would keep one of the 5 copy places for ever. If no price can be read, it tries again the next minute. Not during an emergency stop.
 
+**A coin that moves to a new pool** (since 2026-12-09, `copy-1.1.2`): a pump.fun coin starts on a bonding curve. When the curve is full, the coin "graduates": its trading moves to a DEX pool (PumpSwap) and the curve never trades again. A copy bought on the curve would only ever see the curve's last price, so its trailing stop could never act, and a trader's sell or the 24-hour limit would sell at that old price. Now, when a copy position's pool brings **no new candle for 3 minutes**, the desk looks up the coin's most traded pool (at most once every 10 minutes per coin). If that is another pool, the position follows the coin there:
+
+| | Before the move | After the move |
+| --- | --- | --- |
+| Candles (trailing stop, 24-hour limit) | the bonding curve | the new pool; the minutes missed since the last candle run first |
+| Price for a trader's sell or the time limit | the bonding curve | the new pool |
+| Name in the books (orders, fills, `status`) | the bonding curve | the same name; `status` adds "prices from pool …" |
+
+The move is recorded (a desk event, and an input that `replay-check` replays). Found in the Stage 9 run: trader3's copy of Edwhka… was bought on the curve 2 minutes before it graduated (STAGE9_E2E.md section 5).
+
 **The bot's own decision is skipped** for a token the copy sleeve holds.
 
 ## 4. Running it
@@ -71,8 +81,8 @@ New tests (266 in total, no network):
 | File | Tests | What |
 | --- | --- | --- |
 | `test_copytrade_watch.py` | 15 | pump.fun buy in SOL, sell paid in wrapped SOL, USDC buy (fee isn't the payment), not signed, failed, transfers, two tokens; first poll marks "now", a flooded wallet read through its successful transactions only (and the rest next minute), a transaction not ready yet, one broken wallet, the trader file |
-| `test_copytrade_desk.py` | 15 | copy buy with the copy sleeve's costs; every reason to skip; one token per sleeve; 5 positions max; the copied trader's sell; another trader's sell is ignored; sell without a price; trailing stop on 1-minute candles (the buy's own minute ignored); 24 h limit; sleeves after a restart; the bot skips a copy-held token; rebalancing and its replay; weights |
-| `test_desk_cli.py` | +1 | the copy loop: no lookups for a skipped buy, cursors saved, candles of the position, sell |
+| `test_copytrade_desk.py` | 21 | copy buy with the copy sleeve's costs; every reason to skip; one token per sleeve; 5 positions max; the copied trader's sell; another trader's sell is ignored; sell without a price; trailing stop on 1-minute candles (the buy's own minute ignored); 24 h limit; overdue copies (5 minutes after the limit, not in an emergency stop); closing a position whose exit waits; a copy follows its token to a new pool and keeps its name in the books (also after a restart); sleeves after a restart; the bot skips a copy-held token; rebalancing and its replay; weights |
+| `test_desk_cli.py` | +4 | the copy loop: no lookups for a skipped buy, cursors saved, candles of the position, sell; a copy past its time limit with no new candle; a coin that moves to a new pool (followed after 3 quiet minutes, the missed minutes run, the trader's sell at the new pool's price, the replay gives the same records); the pool lookup at most once per 10 minutes per coin |
 | `test_ledger.py` | +1 | capital moves keep the books balanced and replay exactly |
 | `test_desk.py` | +1 | a late live decision never fills at an older price (see section 7) |
 
