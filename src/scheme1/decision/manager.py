@@ -155,6 +155,7 @@ def decide(x: AgentInputs, outputs: tuple[AgentOutput, ...], now: datetime, last
             reasons.append(f"combined score {score:+.2f} < buy threshold {cfg.buy_threshold:+.2f}")
         if not reasons:
             signal = Signal.BUY
+            notes = [f"combined score {score:+.2f} >= buy threshold {cfg.buy_threshold:+.2f}"] + notes
 
     explanation = f"{signal.value}: " + "; ".join(notes if signal is not Signal.HOLD else reasons + notes)
     return Decision(

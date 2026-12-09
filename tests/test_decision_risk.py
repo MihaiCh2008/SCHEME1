@@ -30,6 +30,7 @@ def position(change_pct=0, held=timedelta(minutes=30)):
 def test_strong_uptrend_on_a_safe_token_buys():
     d = run(inputs(snap(UP)))
     assert d.signal is Signal.BUY and d.rejection_reasons == ()
+    assert d.explanation.startswith("BUY: combined score +") and ">= buy threshold +0.35" in d.explanation
     assert d.confidence.kind == "uncalibrated_research_score" and 0 < d.confidence.value <= 1
     assert d.bull_evidence and len(d.agent_outputs) == 6
 
