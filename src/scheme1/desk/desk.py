@@ -700,6 +700,9 @@ class PaperDesk:
         elif self.broker.pending_exit(sym):
             step.reasons = ["already selling"]
         else:
+            # A buy copied in the same pass is stamped when its price was read, seconds after the pass began:
+            # the sale that closes it can't be dated before it (found in Stage 9, 2026-12-10).
+            now = max(now, guard.opened_at)
             self._settle(self.broker.exit_now(sym, OrderReason.TRADER_EXIT, price, now, led.cash, led.quantity(sym)),
                          now, step.orders, step.fills)
             self._note_order("copy", sym, now, count=False)

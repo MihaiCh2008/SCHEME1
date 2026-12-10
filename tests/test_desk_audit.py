@@ -59,6 +59,19 @@ def test_a_bot_trade_and_a_copy_trade_pass_the_audit():
     assert rep.counts["orders copy signal"] == 1 and rep.counts["orders copy trader_exit"] == 1
 
 
+def test_a_copy_bought_and_sold_in_the_same_pass_keeps_its_order_in_time():
+    """Stage 9, 2026-12-10 01:14: trader1 bought and sold within a minute. The copy buy was dated when its price was
+    read, 2 seconds into the pass, and the sale at the start of the pass: the records showed the sale first."""
+    from test_copytrade_desk import market
+    desk = PaperDesk(DeskStore(), now=NOW)
+    desk.on_trader_trade(trade(), NOW, market(at=NOW + timedelta(seconds=2)))
+    desk.on_trader_trade(trade(Side.SELL, sig="sig9"), NOW, exit_price=D("0.0009"))
+    buy, sell = sorted(desk.store.fills(), key=lambda f: f.side is Side.SELL)
+    assert sell.filled_at == buy.filled_at == NOW + timedelta(seconds=2)
+    rep = audit(desk.store, desk.config)
+    assert rep.ok, rep.findings
+
+
 def test_an_order_without_an_intent_a_verdict_or_a_decision_is_found():
     desk = bot_desk()
     add(desk, order(symbol="solana:Other", at=T0 + timedelta(days=1)))
