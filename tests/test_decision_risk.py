@@ -202,6 +202,19 @@ def test_exits_pass_with_bad_or_old_data():
     assert not v.approved  # new buys still need good data
 
 
+def test_daily_loss_limit_stays_on_for_the_rest_of_the_day():
+    """D18: after a 5% loss, the rest of the UTC day only manages open positions, even when equity comes back
+    (found in Stage 9: an open copy's gain reopened buying on 2026-12-10)."""
+    back = portfolio(cash=Decimal(970))                                 # equity 970: 3% below the day's start
+    assert evaluate_risk(buy_intent(back), ctx(back, day_low_equity=Decimal(970))).approved   # 3% at the worst
+    v = evaluate_risk(buy_intent(back), ctx(back, day_low_equity=Decimal(940)))              # 6% at the worst
+    assert not v.approved and failed(v) == {"daily_loss"}
+    check, = [c for c in v.checks if c.name == "daily_loss"]
+    assert check.observed == "3.00% lost today, 6.00% at the worst"
+    holding = portfolio(cash=Decimal(800), qty=Decimal(5000), equity=Decimal(900))
+    assert evaluate_risk(sell_intent(), ctx(holding, day_low_equity=Decimal(900))).approved   # exits always
+
+
 def test_open_position_must_be_valid():
     with pytest.raises(ValueError):
         OpenPosition(entry_price=Decimal(0), opened_at=NOW, quantity=Decimal(1))

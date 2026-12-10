@@ -21,7 +21,7 @@ from scheme1.contracts import (
     DataStatus, DeskState, OrderIntent, PortfolioSnapshot, RiskCheck, RiskVerdict, Side,
 )
 
-RISK_CONFIG_VERSION = "r1.2.0"
+RISK_CONFIG_VERSION = "r1.2.1"  # r1.2.1: the daily loss limit stays on for the rest of the day (D18)
 
 
 @dataclass(frozen=True)
@@ -53,6 +53,7 @@ class RiskContext:
     orders_today: int = 0
     last_order_at: dict[str, datetime] = field(default_factory=dict)
     open_order_symbols: frozenset[str] = frozenset()
+    day_low_equity: Decimal | None = None  # lowest equity seen this UTC day (None: only the current equity)
 
 
 def _check(name: str, passed: bool, observed: str, limit: str, detail: str = "") -> RiskCheck:
@@ -91,9 +92,15 @@ def evaluate_risk(intent: OrderIntent, ctx: RiskContext, cfg: RiskConfig = RiskC
     drawdown = pct(ctx.peak_equity - pf.equity, ctx.peak_equity) if ctx.peak_equity > 0 else Decimal(0)
     checks.append(_check("drawdown", is_exit or drawdown <= cfg.max_drawdown_pct, f"{drawdown:.2f}%",
                          f"<= {cfg.max_drawdown_pct}% (exits always allowed)"))
+    # D18: once the day's loss passed the limit, the rest of the UTC day only manages open positions, even if
+    # equity comes back (an open position's gain must not reopen buying on a bad day).
     daily = pct(ctx.day_start_equity - pf.equity, ctx.day_start_equity)
-    checks.append(_check("daily_loss", is_exit or daily <= cfg.max_daily_loss_pct, f"{daily:.2f}% lost today",
-                         f"<= {cfg.max_daily_loss_pct}% since the UTC day began (exits always allowed)"))
+    low = pf.equity if ctx.day_low_equity is None else min(ctx.day_low_equity, pf.equity)
+    worst = pct(ctx.day_start_equity - low, ctx.day_start_equity)
+    checks.append(_check("daily_loss", is_exit or worst <= cfg.max_daily_loss_pct,
+                         f"{daily:.2f}% lost today" + (f", {worst:.2f}% at the worst" if worst > daily else ""),
+                         f"<= {cfg.max_daily_loss_pct}% since the UTC day began, at any time that day "
+                         "(exits always allowed)"))
 
     if not is_exit:
         cost = intent.quantity * ctx.reference_price * (1 + (cfg.fee_pct + cfg.slippage_buffer_pct) / 100)

@@ -54,7 +54,7 @@ These exits were planned when the entry was approved and only reduce risk, so th
 | DEGRADED | a watched pool's data isn't OK | itself, when the data is OK again |
 | NORMAL | otherwise | |
 
-**Daily loss limit (D18):** no new buys once equity is 5% below where it was when the UTC day began (00:00 UTC = 01:00 or 02:00 in Central Europe). Exits are always allowed. It resets by itself the next day.
+**Daily loss limit (D18):** no new buys once equity is 5% below where it was when the UTC day began (00:00 UTC = 01:00 or 02:00 in Central Europe). Exits are always allowed. It resets by itself the next day. Once passed, it stays on for the rest of that UTC day, even if equity comes back (since 2026-12-10, risk config `r1.2.1`; before, an open position's gain could reopen buying the same day, found in Stage 9).
 
 **No buys during warm-up:** `decide()` buys only when every feature can be computed (64 candles). Found in this stage: without it, the first synthetic test bought after 14 candles, on RSI alone.
 

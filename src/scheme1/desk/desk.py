@@ -227,7 +227,7 @@ class PaperDesk:
         self.weights0 = weights
         capital = {sl: self.initial_cash * weights[sl] for sl in SLEEVES}
         empty_equity = {sl: {"peak": str(capital[sl]), "day": None, "day_start": str(capital[sl]),
-                             "last": str(capital[sl])} for sl in SLEEVES}
+                             "last": str(capital[sl]), "day_low": str(capital[sl])} for sl in SLEEVES}
         self.flags: dict[str, Any] = s.get_state("flags", {"paused": None, "emergency": None, "degraded": []})
         self.equity: dict[str, Any] = s.get_state("equity", {"peak": str(self.initial_cash), "sleeves": empty_equity})
         self.marks: dict[str, dict[str, str]] = s.get_state("marks", {})
@@ -483,7 +483,8 @@ class PaperDesk:
         e = self.equity["sleeves"][sleeve]
         return RiskContext(
             portfolio=snap, desk_state=self.state_for(sleeve), peak_equity=Decimal(e["peak"]),
-            day_start_equity=Decimal(e["day_start"]), data_status=data_status, data_age=max(data_age, timedelta(0)),
+            day_start_equity=Decimal(e["day_start"]), day_low_equity=Decimal(e["day_low"]) if "day_low" in e else None,
+            data_status=data_status, data_age=max(data_age, timedelta(0)),
             token_tradable=tradable, reference_price=price, now=now, orders_today=self._orders_today(sleeve, now),
             last_order_at={s: datetime.fromisoformat(t) for s, t in self.last_order_at.items()},
             open_order_symbols=frozenset(o.symbol for o in self.broker.open_orders()))
@@ -528,8 +529,10 @@ class PaperDesk:
         for sleeve, snap in snaps.items():
             e = self.equity["sleeves"][sleeve]
             if e["day"] != day:
-                e["day"], e["day_start"] = day, e["last"]
+                e["day"], e["day_start"], e["day_low"] = day, e["last"], e["last"]
             e["last"] = str(snap.equity)
+            # the day's lowest equity, for the daily loss limit (D18); a state saved before 2026-12-10 has none yet
+            e["day_low"] = str(min(Decimal(e.get("day_low", e["last"])), snap.equity))
             e["peak"] = str(max(Decimal(e["peak"]), snap.equity))
         peak = max(Decimal(self.equity["peak"]), total)
         self.equity["peak"] = str(peak)
@@ -789,8 +792,9 @@ class PaperDesk:
             self.ledgers[winner].move_capital(amount)
             for sleeve, delta in ((loser, -amount), (winner, amount)):
                 e = self.equity["sleeves"][sleeve]
-                for key in ("peak", "day_start", "last"):
-                    e[key] = str(Decimal(e[key]) + delta)
+                for key in ("peak", "day_start", "last", "day_low"):
+                    if key in e:
+                        e[key] = str(Decimal(e[key]) + delta)
             detail = (f"{amount} moved from {loser} ({returns[loser] * 100:+.2f}%) to {winner} "
                       f"({returns[winner] * 100:+.2f}%) after {len(trades[loser])}/{len(trades[winner])} trades")
             self.store.append("transfer", new_id("xfer"), now, {"from": loser, "to": winner, "amount": str(amount),

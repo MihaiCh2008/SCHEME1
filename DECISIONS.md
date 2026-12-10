@@ -103,6 +103,7 @@ Each entry records the choice, the alternatives considered, and why. Evidence fo
 - **Why:** the user asked for it after the Stage 6 review. The 20% drawdown pause only acts after a long losing run; a daily limit stops a bad day early.
 - **Alternatives:** 3% (stricter); the user's local midnight instead of UTC (UTC keeps backtests and live runs identical).
 - **Consequence:** after a 5% loss, the rest of the UTC day only manages open positions.
+- **Note (2026-12-10):** the code did not keep the limit on: when an open position's gain brought equity back within 5%, it allowed buys again the same day (Stage 9: two copies bought at 07:37 and 07:45 after a 5.5% loss at 03:03). Fixed to do what this decision says (risk config `r1.2.1`); the rule itself is unchanged.
 
 ## D19. Paper broker rules (2026-11-17)
 - **Choice:**

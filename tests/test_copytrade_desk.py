@@ -170,6 +170,28 @@ def test_the_daily_loss_limit_starts_again_on_a_new_day_without_any_candle():
     assert step.action == "bought", step.reasons
 
 
+def test_after_a_5_percent_loss_no_copy_is_bought_for_the_rest_of_the_day():
+    """D18. Stage 9, 2026-12-10: the copy sleeve lost 5.5% by 03:03, then an open copy's gain brought equity back
+    within 5%, and the desk bought again at 07:37. The rest of the UTC day only manages open positions."""
+    desk = PaperDesk(DeskStore(), now=NOW)
+    assert desk.on_trader_trade(trade(mint="MintA", sig="bA"), NOW, market(symbol="solana:PoolA")).action == "bought"
+    for i in range(2):                                         # two copies that lose about 90% each
+        pool, at = f"solana:Pool{i}", NOW + timedelta(minutes=1 + i)
+        assert desk.on_trader_trade(trade(mint=f"Mint{i}", sig=f"b{i}", at=at), at,
+                                    market(symbol=pool, at=at)).action == "bought"
+        assert desk.on_trader_trade(trade(Side.SELL, mint=f"Mint{i}", sig=f"s{i}", at=at), at,
+                                    exit_price=D("0.0001")).action == "sold"
+    feed(desk, minute(4, "0.001", h="0.0025", cl="0.0025", symbol="solana:PoolA"))  # copy A: 2.5 times its price
+    assert desk.status()["sleeves"]["copy"]["equity"] > 475     # back within 5% of the 500 the day began with
+    at = NOW + timedelta(minutes=6)
+    step = desk.on_trader_trade(trade(mint="Mint7", sig="b7", at=at), at, market(symbol="solana:Pool7", at=at))
+    assert step.action == "skipped" and step.reasons == ["risk: daily_loss"]
+    tomorrow = NOW + timedelta(days=1)
+    step = desk.on_trader_trade(trade(mint="Mint8", sig="b8", at=tomorrow), tomorrow,
+                                market(symbol="solana:Pool8", at=tomorrow))
+    assert step.action == "bought", step.reasons
+
+
 def test_a_copy_stop_sells_everything_even_in_a_quiet_minute():  # D24
     desk, step = bought_desk()
     bought = step.fills[0]
