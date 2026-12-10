@@ -157,6 +157,46 @@ def test_real_bonk_mint_with_holder_lookup_refused():
     assert not report.tradable
 
 
+# What Helius answered to some getTokenLargestAccounts calls for Fartcoin and BOME in Stage 9 (2026-12-09/10),
+# inside an HTTP 200 answer; our record cut the message after "Slow do".
+HELIUS_BUSY = HttpResponse(200, b'{"jsonrpc":"2.0","id":2,"error":{"code":-32600,'
+                                b'"message":"Request deprioritized due to number of accounts requested. Slow do"}}')
+
+
+def rpc_with_clock(*responses):
+    transport, clock = ScriptedTransport(*responses), FakeClock()
+    client = PacedClient(transport, min_interval_s=0, retry=RetryPolicy(max_attempts=2), clock=clock)
+    return SolanaRpc(client, url="https://rpc.example/?api-key=SECRET", now=lambda: NOW), transport, clock
+
+
+def test_a_busy_answer_is_tried_again_after_a_pause():
+    s, transport, clock = rpc_with_clock(mint_account(), HELIUS_BUSY, largest([500, 300]), owners([PDA, WALLETS[0]]))
+    info = s.token_info(MINT)
+    assert info.holders_error == "" and [h.owner for h in info.holders] == [PDA, WALLETS[0]]
+    assert [json.loads(b)["method"] for b in transport.bodies] == [
+        "getAccountInfo", "getTokenLargestAccounts", "getTokenLargestAccounts", "getMultipleAccounts"]
+    assert clock.sleeps == [2.0]
+
+
+def test_busy_answers_that_go_on_leave_the_holder_check_unverified():
+    s, transport, clock = rpc_with_clock(mint_account(), HELIUS_BUSY, HELIUS_BUSY, HELIUS_BUSY)
+    info = s.token_info(MINT)
+    assert clock.sleeps == [2.0, 5.0] and len(transport.bodies) == 4  # 3 tries, then given up
+    assert info.holders is None and "deprioritized" in info.holders_error and "SECRET" not in info.holders_error
+    report = evaluate(POOL_SYM, pool_snaps(), NOW, onchain=info)
+    status = {c.name: c.status for c in report.checks}
+    assert status["mint_authority_revoked"] is SafetyStatus.PASS  # the mint checks still count
+    assert status["holder_concentration"] is SafetyStatus.UNVERIFIED and not report.tradable  # fail closed
+
+
+def test_other_rpc_errors_are_not_tried_again():
+    s, transport, clock = rpc_with_clock(
+        HttpResponse(200, b'{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"Invalid param"}}'))
+    with pytest.raises(ProviderError) as err:
+        s.token_info(MINT)
+    assert err.value.reason == "rpc_error" and len(transport.bodies) == 1 and clock.sleeps == []
+
+
 def test_real_token_2022_mint_is_read_and_fails_safety():
     """Shape of the real getAccountInfo answer for TTWO (a tokenized stock), mainnet, 2026-11-17.
     Until then the Token-2022 program id in the code was wrong, so every such token read as "not a mint"."""

@@ -70,6 +70,7 @@ Known limits:
 - Only the largest 20 accounts are visible through the standard RPC.
 - **Fixed 2026-11-17:** the Token-2022 program id was wrong until then, so every Token-2022 token was blocked as "not a mint" with the reason "RPC unavailable" (never let through). See docs/STAGE7_PAPER.md section 7.
 - The public endpoint refuses `getTokenLargestAccounts` (HTTP 429 on every call, seen 2026-10-12). The mint checks still run; `holder_concentration` is then unverified with the reason `holder lookup failed: rate_limited`. A Helius or QuickNode URL is needed for that check.
+- **Busy answers (since 2026-12-10, Stage 9):** Helius sometimes answers `getTokenLargestAccounts` for coins with very many holders (Fartcoin, BOME) with "Request deprioritized due to number of accounts requested. Slow down …", as an error inside a normal HTTP 200 reply (6% of the checks in Stage 9's first day). Such an answer (or one that says "too many requests") is now tried again after 2 s and 5 s; other RPC errors are not. If all 3 tries fail, `holder_concentration` stays unverified (fail closed), and an open bot position is sold as "no longer tradable" (Stage 6 rule).
 
 The RPC URL comes from `SCHEME1_SOLANA_RPC_URL` (default `https://api.mainnet-beta.solana.com`). Provider URLs carry API keys, so the code never puts the URL into an error or a log. Only read-only RPC methods are used: no keys, no signing, no transactions.
 

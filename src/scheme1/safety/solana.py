@@ -21,6 +21,10 @@ from scheme1.data.http import HttpError, PacedClient, RetryPolicy, UrllibTranspo
 from scheme1.data.providers.base import ProviderError
 
 DEFAULT_RPC_URL = "https://api.mainnet-beta.solana.com"
+# An answer that asks us to slow down is tried again after these waits, then given up (fail closed).
+# Helius sends one as an error inside an HTTP 200 answer, e.g. to getTokenLargestAccounts for a coin with
+# very many holders: "Request deprioritized due to number of accounts requested. Slow down ..." (Stage 9).
+SLOW_DOWN_WAITS_S = (2.0, 5.0)
 TOKEN_PROGRAMS = {
     "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA": "spl-token",
     "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb": "spl-token-2022",
@@ -63,6 +67,14 @@ def is_on_curve(address: str) -> bool:
 # ------------------------------------------------------------------------ RPC
 
 
+def _asks_to_slow_down(error: Any) -> bool:
+    """A JSON-RPC error that only says the server is busy or we ask too often (not a bad request)."""
+    if not isinstance(error, dict):
+        return False
+    message = str(error.get("message", "")).lower()
+    return error.get("code") == 429 or any(w in message for w in ("deprioritized", "slow down", "too many requests"))
+
+
 class SolanaRpc:
     name = "solana_rpc"
 
@@ -78,18 +90,21 @@ class SolanaRpc:
     def _call(self, method: str, params: list[Any]) -> Any:
         self._next_id += 1
         body = json.dumps({"jsonrpc": "2.0", "id": self._next_id, "method": method, "params": params}).encode()
-        try:
-            resp = self._client.post(self._url, body)
-        except HttpError as err:  # err never contains the URL
-            raise ProviderError(self.name, err.reason, f"{method}: {err.detail} (status={err.status})") from err
-        try:
-            payload = json.loads(resp.body)
-        except ValueError as err:
-            raise ProviderError(self.name, "bad_payload", f"{method}: {err}") from err
-        if not isinstance(payload, dict) or "error" in payload or "result" not in payload:
+        for wait in (*SLOW_DOWN_WAITS_S, None):
+            try:
+                resp = self._client.post(self._url, body)
+            except HttpError as err:  # err never contains the URL
+                raise ProviderError(self.name, err.reason, f"{method}: {err.detail} (status={err.status})") from err
+            try:
+                payload = json.loads(resp.body)
+            except ValueError as err:
+                raise ProviderError(self.name, "bad_payload", f"{method}: {err}") from err
+            if isinstance(payload, dict) and "result" in payload and "error" not in payload:
+                return payload["result"]
             detail = payload.get("error") if isinstance(payload, dict) else payload
-            raise ProviderError(self.name, "rpc_error", f"{method}: {str(detail)[:200]}")
-        return payload["result"]
+            if wait is None or not _asks_to_slow_down(detail):
+                raise ProviderError(self.name, "rpc_error", f"{method}: {str(detail)[:200]}")
+            self._client.wait(wait)
 
     def signatures(self, address: str, *, until: str | None = None, before: str | None = None,
                    limit: int = 100) -> list[dict[str, Any]]:

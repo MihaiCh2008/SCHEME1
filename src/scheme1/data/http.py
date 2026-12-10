@@ -110,6 +110,10 @@ class PacedClient:
                 self._clock.sleep(wait)
         self._last_request = self._clock.monotonic()
 
+    def wait(self, seconds: float) -> None:
+        """Pause on this client's clock (for callers that retry answers the client itself counts as success)."""
+        self._clock.sleep(seconds)
+
     def get(self, url: str) -> HttpResponse:
         return self._request(lambda: self._transport.get(url, self._headers, self._retry.timeout_s), url)
 
