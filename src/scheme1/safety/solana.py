@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
 from scheme1.contracts import HolderBalance, TokenOnchainInfo
@@ -79,13 +79,17 @@ class SolanaRpc:
     name = "solana_rpc"
 
     def __init__(self, client: PacedClient | None = None, url: str | None = None,
-                 now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)):
+                 now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+                 holders_max_age: timedelta = timedelta(minutes=10)):
         self._url = url or os.environ.get("SCHEME1_SOLANA_RPC_URL") or DEFAULT_RPC_URL
         # The public endpoint allows roughly 100 requests per 10 s per IP; 2 per second stays well clear.
         self._client = client or PacedClient(UrllibTransport(), min_interval_s=0.5, retry=RetryPolicy(),
                                              headers={"User-Agent": "scheme1-paper-desk/0.1"})
         self._now = now
         self._next_id = 0
+        # The last holder list read per mint, kept while it is at most holders_max_age old (see token_info).
+        self._holders_max_age = holders_max_age
+        self._last_holders: dict[str, TokenOnchainInfo] = {}
 
     def _call(self, method: str, params: list[Any]) -> Any:
         self._next_id += 1
@@ -154,6 +158,28 @@ class SolanaRpc:
                                                          "commitment": "confirmed"}])
 
     def token_info(self, mint: str, with_holders: bool = True) -> TokenOnchainInfo:
+        """The mint's settings and its largest holders.
+
+        If the holder lookup fails (Helius can stay busy for longer than the retries, Stage 9), the last holder
+        list read for this mint is used while it is at most ``holders_max_age`` old: 10 minutes, the age the
+        safety checks accept for on-chain data. The answer is then dated to that older read, so the checks'
+        age rule still applies, and ``holders_error`` says so. With no such list the holders stay unknown
+        (``None``), and the holder check is unverified (fail closed)."""
+        info = self._read_token(mint, with_holders)
+        self._last_holders = {m: i for m, i in self._last_holders.items()
+                              if info.retrieved_at - i.retrieved_at <= self._holders_max_age}
+        if info.holders is not None:
+            self._last_holders[mint] = info
+        elif with_holders and mint in self._last_holders:
+            last = self._last_holders[mint]
+            info = info.model_copy(update={
+                "holders": last.holders, "accounts_seen": last.accounts_seen,
+                "smallest_account_seen": last.smallest_account_seen, "retrieved_at": last.retrieved_at,
+                "holders_error": f"{info.holders_error}; the holder list read at {last.retrieved_at:%H:%M:%S} UTC is used",
+            })
+        return info
+
+    def _read_token(self, mint: str, with_holders: bool) -> TokenOnchainInfo:
         if len(b58decode(mint)) != 32:  # mints can be PDAs, so only the length is checked
             raise ValueError("not a 32-byte Solana address")
         try:

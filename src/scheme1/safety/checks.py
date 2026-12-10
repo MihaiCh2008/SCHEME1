@@ -198,6 +198,6 @@ def _concentration(info: TokenOnchainInfo, config: SafetyConfig) -> SafetyCheck:
                    if exchanges else ""))
     limit = f"largest <= {config.max_top_holder_pct}%, top 10 <= {config.max_top10_holders_pct}%"
     ok = top1_pct <= config.max_top_holder_pct and top10_pct <= config.max_top10_holders_pct
+    notes = (info.holders_error, "" if ok else "a few wallets could dump on the pool")  # holders_error: an earlier list stands in
     return SafetyCheck(name="holder_concentration", status=SafetyStatus.PASS if ok else SafetyStatus.FAIL,
-                       observed=observed, limit=limit,
-                       detail="" if ok else "a few wallets could dump on the pool")
+                       observed=observed, limit=limit, detail="; ".join(n for n in notes if n))

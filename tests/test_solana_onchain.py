@@ -197,6 +197,28 @@ def test_other_rpc_errors_are_not_tried_again():
     assert err.value.reason == "rpc_error" and len(transport.bodies) == 1 and clock.sleeps == []
 
 
+def test_a_failed_holder_lookup_uses_the_last_list_for_10_minutes():
+    clock = {"now": NOW}
+    transport = ScriptedTransport(mint_account(), largest([500, 300]), owners([PDA, WALLETS[0]]),
+                                  mint_account(), HELIUS_BUSY, HELIUS_BUSY, HELIUS_BUSY,
+                                  mint_account(), HELIUS_BUSY, HELIUS_BUSY, HELIUS_BUSY)
+    client = PacedClient(transport, min_interval_s=0, retry=RetryPolicy(max_attempts=2), clock=FakeClock())
+    s = SolanaRpc(client, url="https://rpc.example/?api-key=SECRET", now=lambda: clock["now"])
+    first = s.token_info(MINT)
+
+    clock["now"] = NOW + timedelta(minutes=5)  # the next pass: Helius stays busy through all 3 tries
+    second = s.token_info(MINT)
+    assert second.holders == first.holders and second.retrieved_at == NOW  # dated to the older read
+    assert "deprioritized" in second.holders_error and "read at 18:00:00 UTC is used" in second.holders_error
+    report = evaluate(POOL_SYM, pool_snaps(), clock["now"], onchain=second)
+    check = next(c for c in report.checks if c.name == "holder_concentration")
+    assert check.status is SafetyStatus.PASS and "18:00:00 UTC is used" in check.detail and report.tradable
+
+    clock["now"] = NOW + timedelta(minutes=10, seconds=1)  # the list is now too old: unverified again
+    third = s.token_info(MINT)
+    assert third.holders is None and third.retrieved_at == clock["now"] and "is used" not in third.holders_error
+
+
 def test_real_token_2022_mint_is_read_and_fails_safety():
     """Shape of the real getAccountInfo answer for TTWO (a tokenized stock), mainnet, 2026-11-17.
     Until then the Token-2022 program id in the code was wrong, so every such token read as "not a mint"."""
