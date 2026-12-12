@@ -1,6 +1,6 @@
 # Project Status
 
-_Last updated: 2026-12-11 (Stage 9: long run going; nine fixes from the run, the last two for a busy Helius in the holder check; 4 proposals waiting for the user)_
+_Last updated: 2026-12-12 (Stage 9: long run going, hour 66; nine fixes from the run; GeckoTerminal rate limits slow the desk since 12-11; 4 proposals waiting for the user)_
 
 | # | Stage | Status |
 | --- | --- | --- |
